@@ -53,7 +53,7 @@ DragonMineZ is a Forge mod for Minecraft `1.20.1`.
 - Server init: `DMZServer.init()`
 - Registrations are mostly centralized in `DMZCommon` and `common/init/Main*` classes.
 - Runtime data-heavy systems load from world/config folders, not only assets.
-- Mandatory dependencies: GeckoLib, TerraBlender, Curios. Hard-incompatible (startup crash): Legendary Tooltips, Epic Fight, Better Combat.
+- Mandatory dependencies: GeckoLib, TerraBlender, Curios. Hard-incompatible (startup crash): Legendary Tooltips, Epic Fight. Better Combat loads alongside DragonMineZ: it owns weapon melee for held items while DragonMineZ keeps empty-hand combat (ki weapons, fists, form combos) and all damage - see `common/compat/BetterCombatCompat`.
 
 ## Build And Run Commands
 

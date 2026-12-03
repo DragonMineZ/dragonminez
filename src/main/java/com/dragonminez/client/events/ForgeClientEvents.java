@@ -292,7 +292,7 @@ public class ForgeClientEvents {
 	public static void onPreRenderCrosshair(RenderGuiOverlayEvent.Pre event) {
 		if (event.getOverlay() == VanillaGuiOverlay.CROSSHAIR.type()) {
 			Minecraft client = Minecraft.getInstance();
-			if (client != null && ((Minecraft_DMZ) client).hasTargetsInReach()) RenderSystem.setShaderColor(1.0F, 0.0F, 0.0F, 1.0F);
+			if (client != null && ((Minecraft_DMZ) client).dragonminez$hasTargetsInReach()) RenderSystem.setShaderColor(1.0F, 0.0F, 0.0F, 1.0F);
 		}
 	}
 

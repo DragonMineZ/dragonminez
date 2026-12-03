@@ -59,7 +59,7 @@ public class HeldItemRendererMixin {
             boolean isRight = pSide == net.minecraft.world.entity.HumanoidArm.RIGHT;
             float f = isRight ? 1.0F : -1.0F;
 
-            float swingProgress = ((Minecraft_DMZ) Minecraft.getInstance()).getSwingProgress();
+            float swingProgress = ((Minecraft_DMZ) Minecraft.getInstance()).dragonminez$getSwingProgress();
             float equippedProgress = Math.min(pEquippedProgress, swingProgress);
             float f1 = Mth.sqrt(pSwingProgress);
             float f2 = -0.3F * Mth.sin(f1 * (float)Math.PI);

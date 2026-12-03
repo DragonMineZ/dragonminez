@@ -6,9 +6,20 @@ import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import org.jetbrains.annotations.Nullable;
 
+/**
+ * Client duck interface merged into {@code Minecraft} by {@code
+ * MinecraftMixin}.
+ *
+ * <p>The members whose signatures Better Combat also merges into {@code
+ * Minecraft} ({@code MinecraftClient_BetterCombat}) are prefixed with
+ * {@code dragonminez$}: Mixin keeps only the first writer of a
+ * same-signature method, so unprefixed names would leave one mod reading
+ * the other's combo/upsweep state. Members without a Better Combat
+ * counterpart keep their plain names.</p>
+ */
 public interface Minecraft_DMZ {
-    int getComboCount();
-    boolean hasTargetsInReach();
+    int dragonminez$getComboCount();
+    boolean dragonminez$hasTargetsInReach();
     boolean isTargetInReach(Entity entity);
 
     @Nullable
@@ -18,13 +29,13 @@ public interface Minecraft_DMZ {
         return null;
     }
 
-    int getUpswingTicks();
+    int dragonminez$getUpswingTicks();
     boolean hasPendingAttack();
-    float getSwingProgress();
+    float dragonminez$getSwingProgress();
 
     default boolean isWeaponSwingInProgress() {
-        return getSwingProgress() < 1.0F;
+        return dragonminez$getSwingProgress() < 1.0F;
     }
 
-    void cancelUpswing();
+    void dragonminez$cancelUpswing();
 }

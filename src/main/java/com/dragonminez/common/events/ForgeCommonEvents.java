@@ -10,6 +10,7 @@ import com.dragonminez.common.combat.logic.player.TargetHelper;
 import com.dragonminez.common.combat.logic.weapon.WeaponRegistry;
 import com.dragonminez.common.combat.util.Player_DMZ;
 import com.dragonminez.common.combat.weapon.WeaponAttributes;
+import com.dragonminez.common.compat.BetterCombatCompat;
 import com.dragonminez.common.compat.WorldGuardCompat;
 import com.dragonminez.common.config.ConfigManager;
 import com.dragonminez.common.dragonball.DragonBallDefinitions;
@@ -343,7 +344,13 @@ public class ForgeCommonEvents {
 			TargetHelper.Relation relation = TargetHelper.getRelation(attacker, target);
 			boolean approved = TargetHelper.isApprovedMeleeTarget(target);
 			Entity hittable = TargetHelper.resolveHittable(target);
-			if (!approved && hittable instanceof LivingEntity && !(hittable instanceof ArmorStand)
+			// Only hits DragonMineZ's own pipeline approved may land - unless
+			// Better Combat is driving this swing: it initiates attacks through
+			// the vanilla packet path and never touches TargetHelper's approval
+			// marker, so this cancel would swallow every Better Combat hit.
+			// The relation check below still applies to both pipelines.
+			if (!approved && !BetterCombatCompat.drivesMelee(attacker) && hittable instanceof LivingEntity
+					&& !(hittable instanceof ArmorStand)
 					&& PlayerAttackHelper.getCurrentAttack(attacker, 0) != null) {
 				event.setCanceled(true);
 				return;

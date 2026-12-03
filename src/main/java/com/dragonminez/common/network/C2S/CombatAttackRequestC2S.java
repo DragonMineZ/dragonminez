@@ -119,11 +119,11 @@ public class CombatAttackRequestC2S {
 				return;
 			}
 			int comboCount = resolveComboCount(player, request.getComboCount());
-			((PlayerAttackProperties) player).setComboCount(comboCount);
+			((PlayerAttackProperties) player).dragonminez$setComboCount(comboCount);
 
 			var hand = PlayerAttackHelper.getCurrentAttack(player, comboCount);
 			if (hand == null) {
-				((PlayerAttackProperties) player).setComboCount(-1);
+				((PlayerAttackProperties) player).dragonminez$setComboCount(-1);
 				return;
 			}
 
@@ -207,7 +207,7 @@ public class CombatAttackRequestC2S {
 				player.getAttributes().removeAttributeModifiers(sweepingModifiers);
 			}
 
-			((PlayerAttackProperties) player).setComboCount(-1);
+			((PlayerAttackProperties) player).dragonminez$setComboCount(-1);
 		});
 	}
 }

@@ -762,7 +762,7 @@ public abstract class PlayerGeoAnimatableMixin implements GeoAnimatable, IPlayer
 		if (player.isUsingItem()) return false;
 		if (isBlocking(player) || isPlacingBlock(player) || isUsingTool(player)) return false;
 		if (player instanceof PlayerAttackProperties props) {
-			AttackHand hand = PlayerAttackHelper.getCurrentAttack(player, props.getComboCount());
+			AttackHand hand = PlayerAttackHelper.getCurrentAttack(player, props.dragonminez$getComboCount());
 			if (hand != null) return false;
 		}
 		return true;

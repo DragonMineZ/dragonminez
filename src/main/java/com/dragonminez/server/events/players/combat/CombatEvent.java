@@ -161,6 +161,13 @@ public class CombatEvent {
 		if (isSpecificKiAttack(source)) NetworkHandler.sendToTrackingEntityAndSelf(new TriggerImpactFrameS2C(0.7f, 0.1f, 2, true), event.getEntity());
 
 		if (source.getEntity() instanceof Player attacker && source.getMsgId().equals("player")) {
+			// Server-side authority only. Better Combat predicts its hits by
+			// running Player#attack on the client too, which would fire this
+			// handler on the render thread: the 35ms duplicate-hit guard below
+			// is a plain static map shared by both threads in singleplayer, so
+			// the client's prediction would trip it and cancel the real
+			// server-side hit. Client prediction is never authoritative here.
+			if (attacker.level().isClientSide) return;
 			if (attacker.hasEffect(MainEffects.STUN.get()) || attacker.isBlocking()) {
 				event.setCanceled(true);
 				return;

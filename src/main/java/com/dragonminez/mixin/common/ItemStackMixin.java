@@ -12,19 +12,19 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 @Mixin(ItemStack.class)
 public abstract class ItemStackMixin implements ItemStackNBTWeaponAttributes {
 	@Unique
-	private boolean hasInvalidAttributes = false;
+	private boolean dragonminez$hasInvalidAttributes = false;
 
 	@Unique
 	private WeaponAttributes weaponAttributes;
 
 	@Override
-	public boolean hasInvalidAttributes() {
-		return this.hasInvalidAttributes;
+	public boolean dragonminez$hasInvalidAttributes() {
+		return this.dragonminez$hasInvalidAttributes;
 	}
 
 	@Override
-	public void setInvalidAttributes(boolean invalid) {
-		this.hasInvalidAttributes = invalid;
+	public void dragonminez$setInvalidAttributes(boolean invalid) {
+		this.dragonminez$hasInvalidAttributes = invalid;
 	}
 
 	@Override

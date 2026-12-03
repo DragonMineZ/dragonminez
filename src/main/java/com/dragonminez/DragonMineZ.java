@@ -15,7 +15,6 @@ public class DragonMineZ {
 	public DragonMineZ() {
 		checkIncompatibility("legendarytooltips", "Legendary Tooltips");
 		checkIncompatibility("epicfight", "Epic Fight");
-		checkIncompatibility("bettercombat", "Better Combat");
 
 		LogUtil.info(Env.COMMON, "Initializing DragonMineZ...");
 

@@ -8,7 +8,7 @@ DragonMineZ is a **Minecraft Forge 1.20.1 mod** (Java 17, mod id `dragonminez`, 
 
 The repo is **data-heavy and player-customizable**. Many systems load JSON at runtime from `config/dragonminez`, world-save folders (`<world>/dragonminez/...`), datapacks, and external addon folders. Do not treat JSON as internal-only or safe to rewrite destructively — players, server owners, and addon authors edit these files.
 
-Required mods: Forge, GeckoLib, TerraBlender, **Curios** (all `mandatory=true` in `mods.toml`). Declared **incompatible** with Legendary Tooltips, Epic Fight, and Better Combat — the `DragonMineZ` entry class throws at startup if any is installed.
+Required mods: Forge, GeckoLib, TerraBlender, **Curios** (all `mandatory=true` in `mods.toml`). Declared **incompatible** with Legendary Tooltips, Epic Fight - the `DragonMineZ` entry class throws at startup if any is installed. Better Combat loads alongside DragonMineZ: it owns weapon melee for held items, DragonMineZ keeps empty-hand combat and all damage (see `common/compat/BetterCombatCompat`).
 
 ## Additional AI docs
 

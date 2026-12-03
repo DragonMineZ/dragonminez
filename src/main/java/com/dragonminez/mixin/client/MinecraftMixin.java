@@ -10,6 +10,7 @@ import com.dragonminez.common.combat.logic.player.TargetHelper;
 import com.dragonminez.common.combat.player.AttackHand;
 import com.dragonminez.common.combat.util.Minecraft_DMZ;
 import com.dragonminez.common.combat.util.SoundHelper;
+import com.dragonminez.common.compat.BetterCombatCompat;
 import com.dragonminez.common.network.NetworkHandler;
 import com.dragonminez.common.network.C2S.CombatAttackRequestC2S;
 import com.dragonminez.common.network.C2S.MeleeAttackStartC2S;
@@ -44,10 +45,10 @@ public abstract class MinecraftMixin implements Minecraft_DMZ {
 	@Shadow protected abstract boolean startAttack();
 
 	@Unique private AttackHand upswingStack = null;
-	@Unique private int upswingTicks = 0;
-	@Unique private int lastAttacked = 0;
+	@Unique private int dragonminez$upswingTicks = 0;
+	@Unique private int dragonminez$lastAttacked = 0;
 	@Unique private int lastSwingDuration = 0;
-	@Unique private List<Entity> targetsInReach = null;
+	@Unique private List<Entity> dragonminez$targetsInReach = null;
 	@Unique private int itemUseCooldown = 0;
 	@Unique private boolean isAttacking = false;
 	@Unique private boolean isAwaitingUpswing = false;
@@ -76,7 +77,7 @@ public abstract class MinecraftMixin implements Minecraft_DMZ {
 		}
 
 		var mcDMZ = (Minecraft_DMZ) this;
-		var comboCount = mcDMZ.getComboCount();
+		var comboCount = mcDMZ.dragonminez$getComboCount();
 		var hand = PlayerAttackHelper.getCurrentAttack(player, comboCount);
 
 		if (hand == null || !PlayerAttackHelper.canAttack(player)) return;
@@ -84,6 +85,14 @@ public abstract class MinecraftMixin implements Minecraft_DMZ {
 			miningHold = true;
 			return;
 		}
+
+		// Better Combat owns weapon melee when it is present: stand down
+		// WITHOUT cancelling so its own startAttack injection at this same
+		// HEAD takes the click (order between the two mods' injectors is
+		// not guaranteed, so both must be able to run). An empty main hand
+		// never yields here - ki weapons, fists and form combos have no
+		// Better Combat attributes and stay on this pipeline.
+		if (BetterCombatCompat.drivesMelee(player)) return;
 
 		cir.cancel();
 		cir.setReturnValue(false);
@@ -108,9 +117,9 @@ public abstract class MinecraftMixin implements Minecraft_DMZ {
 		float cooldownTicks = PlayerAttackHelper.getAttackCooldownTicksCapped(player);
 		float animSpeed = PlayerAttackHelper.getMeleeAnimationSpeed(cooldownTicks);
 		int swingAnimTicks = PlayerAttackHelper.getMeleeAnimationTicks(animSpeed);
-		upswingTicks = PlayerAttackHelper.getMeleeAttackWindupTicks(cooldownTicks, hand);
+		dragonminez$upswingTicks = PlayerAttackHelper.getMeleeAttackWindupTicks(cooldownTicks, hand);
 		lastSwingDuration = swingAnimTicks;
-		lastAttacked = 0;
+		dragonminez$lastAttacked = 0;
 
 		((MinecraftAccessor) this).setAttackCooldown(10000);
 
@@ -127,7 +136,7 @@ public abstract class MinecraftMixin implements Minecraft_DMZ {
 		float animSpeedMultiplier = PlayerAttackHelper.getMeleeAnimationSpeed(PlayerAttackHelper.getAttackCooldownTicksCapped(player));
 
 		((IPlayerAnimatable) player).dragonminez$playMeleeAnimation(hand.attack().animation(), hand.isOffHand(), animSpeedMultiplier);
-		NetworkHandler.sendToServer(new MeleeAttackStartC2S(getComboCount(), player.getInventory().selected));
+		NetworkHandler.sendToServer(new MeleeAttackStartC2S(dragonminez$getComboCount(), player.getInventory().selected));
 
 		var swingSound = hand.attack().swingSound();
 		SoundEvent soundEvent = SoundHelper.resolveSoundEvent(swingSound);
@@ -146,7 +155,7 @@ public abstract class MinecraftMixin implements Minecraft_DMZ {
 		}
 
 		var mcDMZ = (Minecraft_DMZ) this;
-		var comboCount = mcDMZ.getComboCount();
+		var comboCount = mcDMZ.dragonminez$getComboCount();
 		var hand = PlayerAttackHelper.getCurrentAttack(player, comboCount);
 		boolean canUseCombat = hand != null && PlayerAttackHelper.canAttack(player) && shouldUseCombatAttack(hand);
 
@@ -157,6 +166,9 @@ public abstract class MinecraftMixin implements Minecraft_DMZ {
 			}
 			return;
 		}
+		// Hold-to-attack yields to Better Combat for held items too, for
+		// the same reason as the startAttack gate above.
+		if (BetterCombatCompat.drivesMelee(player)) return;
 		ci.cancel();
 
 		if (player.tickCount - lastBlockMineTick <= BLOCK_MINE_ATTACK_GRACE) return;
@@ -169,15 +181,15 @@ public abstract class MinecraftMixin implements Minecraft_DMZ {
 	@Inject(method = "tick", at = @At("HEAD"))
 	private void dragonminez$tick(CallbackInfo info) {
 		if (itemUseCooldown > 0) itemUseCooldown--;
-		lastAttacked++;
+		dragonminez$lastAttacked++;
 		if (!((Minecraft) (Object) this).options.keyAttack.isDown()) miningHold = false;
 
 		if (player == null) return;
 
-		resetComboIfNeeded();
+		dragonminez$resetComboIfNeeded();
 
 		if (upswingStack != null) {
-			if (upswingTicks > 0) upswingTicks--;
+			if (dragonminez$upswingTicks > 0) dragonminez$upswingTicks--;
 			else {
 				executeAttack();
 				upswingStack = null;
@@ -207,15 +219,15 @@ public abstract class MinecraftMixin implements Minecraft_DMZ {
 	}
 
 	@Unique
-	private void resetComboIfNeeded() {
-		int comboCount = getComboCount();
+	private void dragonminez$resetComboIfNeeded() {
+		int comboCount = dragonminez$getComboCount();
 		if (comboCount <= 0) return;
 
 		if (isAttacking || isAwaitingUpswing) return;
 
 		int cooldownTicks = (int) Math.ceil(PlayerAttackHelper.getAttackCooldownTicksCapped(player));
 		int comboResetWindow = cooldownTicks + 30;
-		if (lastAttacked > comboResetWindow) ((PlayerAttackProperties) player).setComboCount(0);
+		if (dragonminez$lastAttacked > comboResetWindow) ((PlayerAttackProperties) player).dragonminez$setComboCount(0);
 	}
 
 	@Unique
@@ -231,42 +243,42 @@ public abstract class MinecraftMixin implements Minecraft_DMZ {
 
 		int[] entityIds = targetResult.entities.stream().mapToInt(Entity::getId).distinct().limit(CombatAttackRequestC2S.MAX_ENTITY_IDS).toArray();
 
-		int comboCount = mcDMZ.getComboCount();
+		int comboCount = mcDMZ.dragonminez$getComboCount();
 		boolean sneaking = player.hasPose(Pose.CROUCHING);
 		int slot = player.getInventory().selected;
 
 		NetworkHandler.sendToServer(new CombatAttackRequestC2S(comboCount, sneaking, slot, entityIds));
 
 		int nextComboCount = comboCount + 1;
-		((PlayerAttackProperties) player).setComboCount(nextComboCount);
+		((PlayerAttackProperties) player).dragonminez$setComboCount(nextComboCount);
 
 		player.resetAttackStrengthTicker();
-		setMiningCooldown(Math.max(2, Math.round(PlayerAttackHelper.getAttackCooldownTicksCapped(player))));
+		dragonminez$setMiningCooldown(Math.max(2, Math.round(PlayerAttackHelper.getAttackCooldownTicksCapped(player))));
 	}
 
 	@Unique
 	private void evaluateTargetsInReach() {
 		var mcDMZ = (Minecraft_DMZ) this;
-		var comboCount = mcDMZ.getComboCount();
+		var comboCount = mcDMZ.dragonminez$getComboCount();
 		var hand = PlayerAttackHelper.getCurrentAttack(player, comboCount);
 		if (hand == null) {
-			targetsInReach = null;
+			dragonminez$targetsInReach = null;
 			return;
 		}
 		var cursorTarget = mcDMZ.getCursorTarget();
 		var attackRange = PlayerAttackHelper.getEffectiveAttackRange(player, hand.attributes().attackRange());
 		TargetFinder.TargetResult targetResult = TargetFinder.findAttackTargetResult(player, cursorTarget, hand.attack(), attackRange);
-		targetsInReach = targetResult.entities;
+		dragonminez$targetsInReach = targetResult.entities;
 	}
 
 	@Unique
-	private void setMiningCooldown(int ticks) {
+	private void dragonminez$setMiningCooldown(int ticks) {
 		((MinecraftAccessor) this).setAttackCooldown(ticks);
 	}
 
 	@Unique
 	private List<Entity> collectAttackTargets(AttackHand hand) {
-		if (hasTargetsInReach()) return targetsInReach;
+		if (dragonminez$hasTargetsInReach()) return dragonminez$targetsInReach;
 		var mcDMZ = (Minecraft_DMZ) this;
 		var cursorTarget = mcDMZ.getCursorTarget();
 		var attackRange = PlayerAttackHelper.getEffectiveAttackRange(player, hand.attributes().attackRange());
@@ -298,34 +310,34 @@ public abstract class MinecraftMixin implements Minecraft_DMZ {
 	}
 
 	@Override
-	public int getComboCount() {
-		return player != null ? ((PlayerAttackProperties) player).getComboCount() : 0;
+	public int dragonminez$getComboCount() {
+		return player != null ? ((PlayerAttackProperties) player).dragonminez$getComboCount() : 0;
 	}
 
 	@Override
-	public boolean hasTargetsInReach() {
-		return targetsInReach != null && !targetsInReach.isEmpty();
+	public boolean dragonminez$hasTargetsInReach() {
+		return dragonminez$targetsInReach != null && !dragonminez$targetsInReach.isEmpty();
 	}
 
 	@Override
 	public boolean isTargetInReach(Entity entity) {
-		if (targetsInReach == null || entity == null) return false;
+		if (dragonminez$targetsInReach == null || entity == null) return false;
 		Entity owner = TargetHelper.resolveHittable(entity);
-		for (Entity target : targetsInReach) {
+		for (Entity target : dragonminez$targetsInReach) {
 			if (TargetHelper.resolveHittable(target) == owner) return true;
 		}
 		return false;
 	}
 
 	@Override
-	public float getSwingProgress() {
-		if (lastAttacked > lastSwingDuration || lastSwingDuration <= 0) return 1F;
-		return (float) lastAttacked / lastSwingDuration;
+	public float dragonminez$getSwingProgress() {
+		if (dragonminez$lastAttacked > lastSwingDuration || lastSwingDuration <= 0) return 1F;
+		return (float) dragonminez$lastAttacked / lastSwingDuration;
 	}
 
 	@Override
-	public int getUpswingTicks() {
-		return upswingTicks;
+	public int dragonminez$getUpswingTicks() {
+		return dragonminez$upswingTicks;
 	}
 
 	@Override
@@ -334,11 +346,11 @@ public abstract class MinecraftMixin implements Minecraft_DMZ {
 	}
 
 	@Override
-	public void cancelUpswing() {
+	public void dragonminez$cancelUpswing() {
 		upswingStack = null;
 		queuedAttack = false;
 		itemUseCooldown = 0;
-		setMiningCooldown(0);
+		dragonminez$setMiningCooldown(0);
 		isAwaitingUpswing = false;
 		isAttacking = false;
 	}
