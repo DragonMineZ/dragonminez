@@ -233,7 +233,7 @@ public abstract class MinecraftMixin implements Minecraft_DMZ {
 	@Unique
 	private void executeAttack() {
 		var mcDMZ = (Minecraft_DMZ) this;
-		var cursorTarget = mcDMZ.getCursorTarget();
+		var cursorTarget = mcDMZ.dragonminez$getCursorTarget();
 		var attackRange = PlayerAttackHelper.getEffectiveAttackRange(player, upswingStack.attributes().attackRange());
 
 		TargetFinder.TargetResult targetResult = TargetFinder.findAttackTargetResult(player, cursorTarget, upswingStack.attack(), attackRange);
@@ -265,7 +265,7 @@ public abstract class MinecraftMixin implements Minecraft_DMZ {
 			dragonminez$targetsInReach = null;
 			return;
 		}
-		var cursorTarget = mcDMZ.getCursorTarget();
+		var cursorTarget = mcDMZ.dragonminez$getCursorTarget();
 		var attackRange = PlayerAttackHelper.getEffectiveAttackRange(player, hand.attributes().attackRange());
 		TargetFinder.TargetResult targetResult = TargetFinder.findAttackTargetResult(player, cursorTarget, hand.attack(), attackRange);
 		dragonminez$targetsInReach = targetResult.entities;
@@ -280,7 +280,7 @@ public abstract class MinecraftMixin implements Minecraft_DMZ {
 	private List<Entity> collectAttackTargets(AttackHand hand) {
 		if (dragonminez$hasTargetsInReach()) return dragonminez$targetsInReach;
 		var mcDMZ = (Minecraft_DMZ) this;
-		var cursorTarget = mcDMZ.getCursorTarget();
+		var cursorTarget = mcDMZ.dragonminez$getCursorTarget();
 		var attackRange = PlayerAttackHelper.getEffectiveAttackRange(player, hand.attributes().attackRange());
 		return TargetFinder.findAttackTargetResult(player, cursorTarget, hand.attack(), attackRange).entities;
 	}

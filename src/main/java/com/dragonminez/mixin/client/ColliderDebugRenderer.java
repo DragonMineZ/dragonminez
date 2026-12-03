@@ -40,7 +40,7 @@ public class ColliderDebugRenderer {
 		var attack = hand.attack();
 		var attributes = hand.attributes();
 		double attackRange = PlayerAttackHelper.getEffectiveAttackRange(player, attributes.attackRange());
-		var cursorTarget = mcDMZ.getCursorTarget();
+		var cursorTarget = mcDMZ.dragonminez$getCursorTarget();
 
 		TargetFinder.TargetResult targetResult = TargetFinder.findAttackTargetResult(player, cursorTarget, attack, attackRange);
 		OrientedBoundingBox obb = targetResult.obb;
