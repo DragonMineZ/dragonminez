@@ -91,6 +91,9 @@ public final class PlayerAnimatorPoseBridge {
 	private static boolean resolved;
 	private static boolean usable;
 	private static boolean announced;
+	private static boolean channelsDumped;
+	private static float bestMagnitude;
+	private static String bestChannels;
 	private static Method getAnimationMethod;
 	private static Method setTickDeltaMethod;
 	private static Method isActiveMethod;
@@ -158,7 +161,9 @@ public final class PlayerAnimatorPoseBridge {
 		String channel = channelFor(boneName);
 		Object applier = channel == null ? null : activeApplier(player, partialTick);
 		if (applier == null) {
-			// Animation finished: hand the bone back the value it had before we took it over.
+			// Animation finished: hand the bone back the value it had before we took it over,
+			// and emit the peak sample now that the swing is over.
+			flushChannels();
 			restore(bone);
 			return;
 		}
@@ -176,7 +181,7 @@ public final class PlayerAnimatorPoseBridge {
 			bone.setRotX(rotation[0]);
 			bone.setRotY(rotation[1]);
 			bone.setRotZ(rotation[2]);
-			announceOnce();
+			recordChannels(applier);
 		} catch (Throwable failure) {
 			disable(failure);
 			restore(bone);
@@ -324,6 +329,51 @@ public final class PlayerAnimatorPoseBridge {
 		if (announced) return;
 		announced = true;
 		LogUtil.info(Env.CLIENT, "playerAnimator pose bridge active: Better Combat swings now drive DragonMineZ's model");
+	}
+
+	/**
+	 * One-shot sample of the raw channel values as they arrive from playerAnimator.
+	 *
+	 * <p>Exists because the bone mapping has been corrected three times on visual judgement alone
+	 * (identity, then negated X and Y) and produced "points down", then "points up", with no way to
+	 * tell whether the swing lives in {@code torso} - where we put it on {@code waist} - or in the
+	 * limb channels. The numbers settle which bone is at fault without another blind round.
+	 *
+	 * <p>It records the <em>largest</em> sample seen across an animation and only logs once the
+	 * animation ends. Logging the first active frame instead captured the fade-in, where {@code
+	 * torso} was still zero - a sample that looked informative and was not.
+	 */
+	private static void recordChannels(Object applier) {
+		if (channelsDumped) return;
+
+		try {
+			float magnitude = 0.0f;
+			StringBuilder sample = new StringBuilder();
+			for (String channel : new String[]{ROOT_CHANNEL, TORSO_CHANNEL, "head", "rightArm", "rightLeg"}) {
+				Object vector = getTransformMethod.invoke(applier, channel, rotationType, zeroVector);
+				if (vector == null) continue;
+				float x = ((Number) getXMethod.invoke(vector)).floatValue();
+				float y = ((Number) getYMethod.invoke(vector)).floatValue();
+				float z = ((Number) getZMethod.invoke(vector)).floatValue();
+				if (x == 0.0f && y == 0.0f && z == 0.0f) continue;
+				magnitude += Math.abs(x) + Math.abs(y) + Math.abs(z);
+				if (sample.length() > 0) sample.append(' ');
+				sample.append(channel).append(String.format("=(%.2f, %.2f, %.2f)", x, y, z));
+			}
+			if (magnitude > bestMagnitude) {
+				bestMagnitude = magnitude;
+				bestChannels = sample.toString();
+			}
+		} catch (Throwable failure) {
+			channelsDumped = true;
+			LogUtil.debug(Env.CLIENT, "Could not sample playerAnimator channels: {}", failure.toString());
+		}
+	}
+
+	private static void flushChannels() {
+		if (channelsDumped || bestChannels == null) return;
+		channelsDumped = true;
+		LogUtil.info(Env.CLIENT, "pose bridge peak channels (radians): " + bestChannels);
 	}
 
 	private static void disable(Throwable failure) {
