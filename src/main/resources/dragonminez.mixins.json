@@ -15,6 +15,7 @@
     "common.PlayerListMixin",
     "common.PlayerMixin",
     "common.RangedAttributeMixin",
+    "common.ServerGamePacketListenerMixin",
     "common.SinglePoolElementAccessor",
     "common.StructureTemplateAccessor",
     "common.StructureTemplatePaletteInvoker",

@@ -69,6 +69,30 @@ public class PlayerAttackHelper {
         return false;
     }
 
+    /**
+     * Whether the off-hand slot is inert right now, in either direction of the rule:
+     *
+     * <ul>
+     *   <li>A two-handed weapon or tool in the main hand takes both hands, so nothing can
+     *       be used from the off hand while it is wielded.</li>
+     *   <li>A two-handed stack sitting in the off hand cannot be wielded from there at
+     *       all, and a swap would only move the problem: the two-handed stack goes to the
+     *       main hand, takes both hands, and leaves its partner in a slot that is disabled
+     *       again the moment it lands.</li>
+     * </ul>
+     *
+     * <p>The second clause mirrors what Enhanced Equipment Display does when it hides its
+     * off-hand display ({@code occupiesBothHands(main) || occupiesBothHands(off)}), so the
+     * slot disappears from the render and from use at the same moment.
+     */
+    public static boolean isOffhandDisabled(Player player) {
+        if (isTwoHandedWielding(player)) return true;
+        var offStack = player.getOffhandItem();
+        if (offStack.isEmpty()) return false;
+        var offAttributes = WeaponRegistry.getAttributes(offStack);
+        return offAttributes != null && offAttributes.isTwoHanded();
+    }
+
     public static final double MIN_ATTACK_SPEED = 0.25;
 
     public static float getAttackCooldownTicksCapped(Player player) {
