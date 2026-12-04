@@ -20,10 +20,8 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * Enhanced Equipment Display interop seam (compatibility with {@code enhancedequipmentdisplay}).
@@ -88,8 +86,6 @@ public final class EnhancedEquipmentDisplayCompat {
 	private static boolean loggedReconcile;
 	/** description id -> registry id, built once from the item registry. */
 	private static Map<String, String> descriptionToRegistry;
-	/** Which of {@link #bodyWeaponIds()} we put in the blacklist, so we only ever remove ours. */
-	private static final Set<String> addedByUs = new HashSet<>();
 	private static String katanaId;
 
 	private EnhancedEquipmentDisplayCompat() {}
@@ -108,6 +104,14 @@ public final class EnhancedEquipmentDisplayCompat {
 	/**
 	 * Keeps DragonMineZ's own sheathed back weapons out of Enhanced Equipment Display's body
 	 * display, so each of them is drawn once - by us, with its scabbard.
+	 *
+	 * <p>The claim is permanent and scoped to the items: {@link #bodyWeaponIds()} are added the
+	 * moment EED is seen and never taken back. The earlier, slot-scoped version claimed only what
+	 * DragonMineZ was drawing at that instant and released the id whenever the draw set lost it,
+	 * and every way it lost one handed EED a weapon it cannot render correctly - a bare blade for
+	 * {@code brave_sword} and {@code power_pole}, whose renderers hide the {@code cubretodo}
+	 * sheath, and EED's own placement for the rest. Not drawing one ourselves means nobody draws
+	 * it; it has never meant EED does.
 	 *
 	 * <p>Call this before third-party layers run, since EED caches its placement list and would
 	 * otherwise reuse one computed before the ids were added; {@code markDirty} bumps the revision
@@ -134,18 +138,17 @@ public final class EnhancedEquipmentDisplayCompat {
 			List<String> rendered = renderedBodyWeapons(player);
 			boolean mutated = false;
 
+			// Claimed by item, never by slot. The slot-scoped version dropped an id the moment
+			// the draw set lost it, and there are several ways to lose one: the two-slot back
+			// cap (pole in hand plus a Brave Sword plus a Z Sword - the Z Sword fell out and EED
+			// drew it), a two-handed main hand with the weapon in the off hand, the hip count
+			// reaching zero while a copy sits in a hand. Every one of those handed EED a render
+			// it gets wrong. These four are ours outright: if we have no slot for one, nobody
+			// draws it.
 			for (String id : bodyWeaponIds()) {
-				boolean ours = rendered.contains(id);
-				boolean hidden = blacklist.contains(id);
-				if (ours && !hidden) {
-					blacklist.add(id);
-					addedByUs.add(id);
-					mutated = true;
-				} else if (!ours && hidden && addedByUs.remove(id)) {
-					// Only ever drop ids we put there; an entry the player set stays theirs.
-					blacklist.remove(id);
-					mutated = true;
-				}
+				if (blacklist.contains(id)) continue;
+				blacklist.add(id);
+				mutated = true;
 			}
 
 			if (mutated && markDirtyMethod != null) markDirtyMethod.invoke(null);
@@ -156,7 +159,9 @@ public final class EnhancedEquipmentDisplayCompat {
 						rendered, blacklist);
 			}
 
-			if (mutated && !rendered.isEmpty() && !announcedBlacklist) {
+			// The claim is permanent, so this no longer waits on a mutation: the announce fires
+			// the first time we are drawing something, whenever that is.
+			if (!rendered.isEmpty() && !announcedBlacklist) {
 				announcedBlacklist = true;
 				LogUtil.info(Env.CLIENT, "Enhanced Equipment Display is off the slots DragonMineZ draws: {}",
 						String.join(", ", rendered));
@@ -172,9 +177,10 @@ public final class EnhancedEquipmentDisplayCompat {
 	/**
 	 * The ids DragonMineZ is drawing on this player's body at this moment.
 	 *
-	 * <p>This is the whole point of the reconciliation above: the block is scoped to overlapping
-	 * slots rather than to the items. If nothing is drawn on the hip, the hip is free and EED may
-	 * show the katana there; the moment DragonMineZ draws it, EED is told to stand aside.
+	 * <p>Diagnostic only - it feeds the reconcile log. The blacklist itself is claimed by item
+	 * rather than by slot (see {@link #hideOurBodyWeapons}); the slot-scoped version this replaces
+	 * dropped an id whenever the two-slot draw set lost it, and EED drew the weapon itself every
+	 * time that happened.
 	 */
 	private static List<String> renderedBodyWeapons(LivingEntity player) {
 		List<String> rendered = new ArrayList<>(4);
