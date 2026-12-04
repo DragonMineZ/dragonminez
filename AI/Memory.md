@@ -108,6 +108,18 @@ Use this schema for each memory entry:
 
 Add durable memories below this line, newest first.
 
+### 2026-12-03 - Better Combat Coexistence: Prefix The Shared Duck Surface, Never Redirect Shared Nodes
+
+- Type: decision
+- Status: active
+- Source: implementation
+- Scope: `mixin/common/PlayerMixin`, `mixin/client/MinecraftMixin`, `mixin/common/ItemStackMixin`, duck interfaces `PlayerAttackProperties` / `Minecraft_DMZ` / `ItemStackNBTWeaponAttributes`, `common/compat/BetterCombatCompat`
+- Summary: DragonMineZ and Better Combat merge members into the same vanilla classes (`Player`, `Minecraft`, `ItemStack`, `DebugRenderer`). Mixin keeps only the first writer of a same-signature method, and a `@Redirect` consumes its target instruction, so unprefixed duck methods and `@Redirect`s on `Player#attack`'s `getMainHandItem`/`setItemInHand` either crash at load or silently route one mod's combo state through the other's field. The fix prefixes every colliding member with `dragonminez$`, moves DragonMineZ's hand-resolution hooks onto instructions Better Combat never touches (`EnchantmentHelper.getDamageBonus`, the `itemstack1` store, `ItemStack.copy`, the inner `ItemStack.isEmpty`), and puts the runtime policy in `common/compat/BetterCombatCompat` (Better Combat owns weapon melee for held items; empty-hand combat and all damage stay DragonMineZ's).
+- Guidance: Any new member merged into a class that Better Combat also mixins (`Player`, `LivingEntity`, `ItemStack`, `Enchantment`, `SweepingEdgeEnchantment`, `Minecraft`, `AbstractClientPlayer`, `Gui`, `DebugRenderer`, `LocalPlayer`, `MultiPlayerGameMode`) must carry the `dragonminez$` prefix. Check `BetterCombatCompat` before adding melee input hooks.
+- Do Not: Do not `@Redirect` instructions inside `Player#attack` that Better Combat redirects (`getMainHandItem`, `setItemInHand`), and do not reintroduce unprefixed `getComboCount`/`setComboCount`/`hasTargetsInReach`/`getSwingProgress`/`getUpswingTicks`/`cancelUpswing`/`hasInvalidAttributes` members.
+- Verification: mixin collision audit across the 11 shared targets (19 collisions found) and `Player.attack` bytecode ordinals from the 1.20.1 mapped jar; `gradlew build`.
+- Related: `AI/Agents.md`, `common/compat/BetterCombatCompat.java`, `mixin/common/PlayerMixin`
+
 ### 2026-10-05 - Player Cooldowns Tick Once, Only In TickHandler
 
 - Type: decision

@@ -19,7 +19,7 @@ public class EnchantmentMixin {
 	@Inject(method = "getSlotItems", at = @At("RETURN"), cancellable = true)
 	private void dragonminez$getEquipmentFix(LivingEntity entity, CallbackInfoReturnable<Map<EquipmentSlot, ItemStack>> cir) {
 		if(entity instanceof Player player) {
-			var comboCount = ((PlayerAttackProperties) player).getComboCount();
+			var comboCount = ((PlayerAttackProperties) player).dragonminez$getComboCount();
 			var currentHand = PlayerAttackHelper.getCurrentAttack(player, comboCount);
 
 			if (currentHand != null && currentHand.isOffHand()) {

@@ -75,5 +75,4 @@ config="dragonminez.mixins.json"
     versionRange="*"
     ordering="NONE"
     side="BOTH"
-    type="incompatible"
 

@@ -265,7 +265,7 @@ public class ClientStatsEvents {
 			if (blockLockTicks > 0) blockLockTicks--;
 			if (isChargingTechnique || isDescendKeyPressed || blockLockTicks > 0) isBlockKeyDown = false;
 			if (isBlockKeyDown && ((Minecraft_DMZ) mc).hasPendingAttack()) {
-				((Minecraft_DMZ) mc).cancelUpswing();
+				((Minecraft_DMZ) mc).dragonminez$cancelUpswing();
 			}
 
 			boolean isStackMode = data.getStatus().getSelectedAction() == ActionMode.STACK;

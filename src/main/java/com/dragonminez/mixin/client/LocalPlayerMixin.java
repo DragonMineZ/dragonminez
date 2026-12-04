@@ -38,7 +38,7 @@ public abstract class LocalPlayerMixin {
 		if (clientPlayer.getVehicle() != null && !affectWhileMounting) return;
 
 		var client = (Minecraft_DMZ) Minecraft.getInstance();
-		float swingProgress = client.getSwingProgress();
+		float swingProgress = client.dragonminez$getSwingProgress();
 
 		if (swingProgress < 0.98F) {
 			if (clientPlayer.isSprinting()) {

@@ -47,7 +47,7 @@ public abstract class InGameHudMixin {
 			ci.cancel();
 			return;
 		}
-		if (((Minecraft_DMZ) Minecraft.getInstance()).hasTargetsInReach()) RenderSystem.setShaderColor(1.0F, 0.0F, 0.0F, 1.0F);
+		if (((Minecraft_DMZ) Minecraft.getInstance()).dragonminez$hasTargetsInReach()) RenderSystem.setShaderColor(1.0F, 0.0F, 0.0F, 1.0F);
 	}
 
 	@Redirect(method = "renderCrosshair", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/CameraType;isFirstPerson()Z"))

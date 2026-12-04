@@ -98,7 +98,7 @@ public abstract class LivingEntityMixin implements IBattlePower, IHealthFixable,
 	public void dragonminez$getAttributeValue_Inject(Holder<Attribute> attribute, CallbackInfoReturnable<Double> cir) {
 		Object object = this;
 		if (object instanceof Player player) {
-			var comboCount = ((PlayerAttackProperties) player).getComboCount();
+			var comboCount = ((PlayerAttackProperties) player).dragonminez$getComboCount();
 			if (player.level().isClientSide
 					&& comboCount > 0
 					&& PlayerAttackHelper.shouldAttackWithOffHand(player, comboCount)) {

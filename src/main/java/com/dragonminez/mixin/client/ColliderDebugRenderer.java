@@ -33,14 +33,14 @@ public class ColliderDebugRenderer {
 		if (player == null) return;
 
 		var mcDMZ = (Minecraft_DMZ) client;
-		var comboCount = mcDMZ.getComboCount();
+		var comboCount = mcDMZ.dragonminez$getComboCount();
 		var hand = PlayerAttackHelper.getCurrentAttack(player, comboCount);
 		if (hand == null) return;
 
 		var attack = hand.attack();
 		var attributes = hand.attributes();
 		double attackRange = PlayerAttackHelper.getEffectiveAttackRange(player, attributes.attackRange());
-		var cursorTarget = mcDMZ.getCursorTarget();
+		var cursorTarget = mcDMZ.dragonminez$getCursorTarget();
 
 		TargetFinder.TargetResult targetResult = TargetFinder.findAttackTargetResult(player, cursorTarget, attack, attackRange);
 		OrientedBoundingBox obb = targetResult.obb;
@@ -54,7 +54,7 @@ public class ColliderDebugRenderer {
 		drawObbLines(consumer, matrix, obb, r, g, b, a, cameraX, cameraY, cameraZ);
 
 		for (AABB box : targetBoxes) {
-			Vec3[] vertices = getVertices(box);
+			Vec3[] vertices = dragonminez$getVertices(box);
 			drawBoxLines(consumer, matrix, vertices, 1.0F, 0.0F, 0.0F, 1.0F, cameraX, cameraY, cameraZ);
 		}
 	}
@@ -93,7 +93,7 @@ public class ColliderDebugRenderer {
 		drawLine(consumer, matrix, vertices[3], vertices[7], r, g, b, a, cX, cY, cZ);
 	}
 
-	private Vec3[] getVertices(AABB box) {
+	private Vec3[] dragonminez$getVertices(AABB box) {
 		return new Vec3[]{
 				new Vec3(box.minX, box.minY, box.minZ),
 				new Vec3(box.maxX, box.minY, box.minZ),

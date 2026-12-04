@@ -339,6 +339,9 @@ public class DMZPlayerRenderer<T extends AbstractClientPlayer & GeoAnimatable> e
 
 	@Override
 	public void renderRecursively(PoseStack poseStack, T animatable, GeoBone bone, RenderType renderType, MultiBufferSource bufferSource, VertexConsumer buffer, boolean isReRender, float partialTick, int packedLight, int packedOverlay, float red, float green, float blue, float alpha) {
+		// First, so the pose is in place for every early-return path below, and so child bones
+		// inherit it. Skipped on layer re-renders, which is what keeps it stable while layers run.
+		PlayerAnimatorPoseBridge.applyBone(animatable, bone, isReRender, partialTick);
 		if (SkinPaintContext.hidesBone(bone.getName())) return;
 		SkinPaintContext.recordPickedBone(bone);
 		if (!HeadPortraitRenderer.isActive()) {
@@ -403,6 +406,9 @@ public class DMZPlayerRenderer<T extends AbstractClientPlayer & GeoAnimatable> e
 	protected void applyRotations(T animatable, PoseStack poseStack, float ageInTicks, float rotationYaw, float partialTick) {
 		if (HeadPortraitRenderer.isActive()) return;
 		super.applyRotations(animatable, poseStack, ageInTicks, rotationYaw, partialTick);
+		// playerAnimator drives its root channel here rather than through a ModelPart, so it has to
+		// be replayed onto our pose stack or the whole-body half of an animation never appears.
+		PlayerAnimatorPoseBridge.applyRootTransform(animatable, poseStack, partialTick);
 	}
 
 	@Override
