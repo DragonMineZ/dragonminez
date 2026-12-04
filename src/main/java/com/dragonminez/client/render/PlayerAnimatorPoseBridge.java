@@ -53,15 +53,13 @@ import java.util.Map;
  *
  * <h2>Signs</h2>
  *
- * <p>Channels are written onto our bones unchanged. An earlier revision inverted X and Y on the
- * strength of {@link VanillaModelSync} plus the forwarder's {@code scale(-1, -1, 1)}, reasoning
- * that geo differs from vanilla by a 180 degree Z rotation - and a live client showed the pose
- * coming back <b>mirrored, with limbs swinging the wrong way</b>. That reading was wrong:
- * {@code VanillaModelSync} converts DragonMineZ's own geo animation <em>out</em> to vanilla so
- * forwarded layers line up, which is not the inverse needed to bring playerAnimator's channels
- * <em>in</em>. The observed result is the authority here.
+ * <p>Channels reach our bones through {@link #toChannelFrame}, which negates X and Y and leaves Z —
+ * the inverse of {@link VanillaModelSync}'s geo-to-vanilla conversion. Both vanilla and GeckoLib
+ * compose Euler angles as {@code Rz·Ry·Rx}, so per-axis signs are exact rather than approximate.
  *
- * <p>{@link #toChannelFrame} is the single place that decides this, deliberately kept trivial.
+ * <p>The mapping itself is worth the method: it has been wrong twice in opposite directions, once
+ * in the javadoc and once in the code, and neither was visible without a live client. See
+ * {@link #toChannelFrame} for the full history.
  */
 public final class PlayerAnimatorPoseBridge {
 	public static final String MOD_ID = "playeranimator";
@@ -229,15 +227,30 @@ public final class PlayerAnimatorPoseBridge {
 	/**
 	 * Reads one channel from the applier and puts it in our model's frame.
 	 *
-	 * <p>Unchanged by default - the channels are already expressed against the model playerAnimator
-	 * would have posed, which is the same one we draw. Kept as its own step because it is the only
-	 * thing separating "pose runs backwards" from "pose is right", and getting it wrong is not
-	 * something static analysis can catch.
+	 * <p>{@code VanillaModelSync} - this codebase's shipped, working geo-to-vanilla conversion, and
+	 * what keeps forwarded layers attached to our model during DragonMineZ's own animations - writes
+	 * {@code part.xRot = -(parent + bone.xRot)}, {@code part.yRot = -(parent + bone.yRot)} and
+	 * {@code part.zRot = +(parent + bone.zRot)}. That map is its own inverse, so to bring a vanilla
+	 * channel <em>in</em> the same three signs come back: negate X and Y, leave Z.
 	 *
-	 * @return a fresh {@code {x, y, z}}
+	 * <p>Per-axis signs are exact here rather than an approximation, because both sides compose their
+	 * Euler angles in the same order: vanilla's {@code ModelPart.translateAndRotate} calls
+	 * {@code Quaternionf.rotationZYX(zRot, yRot, xRot)} and GeckoLib's
+	 * {@code RenderUtils.rotateMatrixAroundBone} does {@code mulPose(ZP)} then {@code YP} then
+	 * {@code XP} - both {@code Rz·Ry·Rx}. A sign flip per axis commutes with that product, so no
+	 * Euler re-extraction is needed.
+	 *
+	 * <p>History: this method first shipped returning its arguments untouched while the class
+	 * javadoc already claimed the negation, so the documented mapping was never actually run. A
+	 * follow-up commit then "corrected" it to match the code - making no functional change - and the
+	 * javadoc now said the opposite of what the first javadoc said. Two live sessions under that
+	 * build reported the pose as mirrored and then as pointing down, both describing the same
+	 * unchanged identity mapping. The negation below is the first time it has actually executed.
+	 *
+	 * @return a fresh {@code {-x, -y, z}}
 	 */
 	private static float[] toChannelFrame(float x, float y, float z) {
-		return new float[]{x, y, z};
+		return new float[]{-x, -y, z};
 	}
 
 	private static float[] transform(Object applier, String channel, Object type) throws Throwable {
