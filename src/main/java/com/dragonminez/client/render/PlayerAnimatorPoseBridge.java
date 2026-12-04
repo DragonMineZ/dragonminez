@@ -92,6 +92,8 @@ public final class PlayerAnimatorPoseBridge {
 	private static boolean usable;
 	private static boolean announced;
 	private static boolean channelsDumped;
+	private static float loggedPeak;
+	private static int flushCount;
 	private static float bestMagnitude;
 	private static String bestChannels;
 	private static Method getAnimationMethod;
@@ -372,7 +374,13 @@ public final class PlayerAnimatorPoseBridge {
 
 	private static void flushChannels() {
 		if (channelsDumped || bestChannels == null) return;
-		channelsDumped = true;
+		// Log only when the peak improves, and never more than a handful of times. An animation can
+		// end long before Better Combat's swing starts; stopping at the first end - which is what
+		// this originally did - sampled the fade-in, reported an arm peak of five degrees, and sent
+		// the investigation down entirely the wrong path.
+		if (bestMagnitude <= loggedPeak || flushCount >= 6) return;
+		loggedPeak = bestMagnitude;
+		flushCount++;
 		LogUtil.info(Env.CLIENT, "pose bridge peak channels (radians): " + bestChannels);
 	}
 
