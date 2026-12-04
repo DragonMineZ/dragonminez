@@ -81,12 +81,6 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 	private static  float BRAVE_BACK_ROT_Z = 135.0f;
 	private static  float BRAVE_BACK_SCALE = 0.9F;
 	private static boolean loggedBackSlots;
-
-	/**
-	 * Lateral spread between the two mirrored pairs on the back, in body-bone units: slot two sits
-	 * this far outboard of slot zero on the same side, slot three this far outboard of slot one.
-	 */
-	private static final float BACK_PAIR_SPREAD = 4.0F;
 	private static final ResourceLocation POWER_POLE_TEXTURE = ResourceLocation.fromNamespaceAndPath(Reference.MOD_ID, "textures/item/weapons/power_pole.png");
 
 	private static final ResourceLocation WEIGHTED_ITEMS_MODEL = ResourceLocation.fromNamespaceAndPath(Reference.MOD_ID, "geo/entity/races/weighted_items.geo.json");
@@ -791,12 +785,7 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 			boolean heldCopy = slot < stats.getStatus().getBackWeaponHeldCount();
 
 			poseStack.pushPose();
-			// Slots alternate sides (slot one mirrors, slot two is back on slot zero's side) and
-			// every further pair sits outboard of the previous one instead of stacking on it.
-			// The offset comes after the mirror, so the reflection flips it as well - one
-			// constant separates both sides symmetrically, with no per-side sign to get wrong.
-			if ((slot & 1) == 1) mirrorToOtherSide(poseStack, playerBodyBone);
-			if (slot >= 2) poseStack.translate(-BACK_PAIR_SPREAD * (slot / 2), 0.0F, 0.0F);
+			if (slot > 0) mirrorToOtherSide(poseStack, playerBodyBone);
 
 			// Which slot holds which weapon is synced in the same Status the sheath reads from, so
 			// there is no round trip and a stale value cannot blink the sheath away.

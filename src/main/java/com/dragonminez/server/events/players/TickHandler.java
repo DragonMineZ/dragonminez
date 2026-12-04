@@ -111,25 +111,27 @@ public class TickHandler {
 	private static final Map<UUID, Integer> otherworldTpGraceByPlayer = new HashMap<>();
 
 	/**
-	 * How many weapons the back carries: two mirrored pairs, enough for two Brave Swords plus a
-	 * Z Sword plus a Power Pole all at once.
+	 * How many weapons the back carries: the two mirrored slots. That is every pair the models
+	 * can place without colliding - two Brave Swords, two Z Swords, or one of each - and never
+	 * four, because a third weapon's grip sits near the spine like the others and sweeps the same
+	 * way as one of the pair, so it rides over it instead of beside it.
+	 *
+	 * <p>The Power Pole shares these slots rather than getting one of its own.
 	 */
-	private static final int MAX_BACK_SLOTS = 4;
+	private static final int MAX_BACK_SLOTS = 2;
 
 	/**
-	 * How many back slots one weapon's copies may fill: two-handed fill one, one-handed fill two.
-	 *
-	 * <p>Read straight from {@code weapon_attributes} rather than a hardcoded list, so it tracks
-	 * whatever the datapack says - currently {@code katana}, {@code staff} and {@code claymore}
-	 * (the Yajirobe Katana, Power Pole and Z Sword) are {@code two_handed: true} while
-	 * {@code sword}, the Brave Sword's parent, is not.
+	 * How many copies of one weapon its slot system may show: two-handed one, one-handed two.
+	 * Since the back pair takes any two weapons this now only governs the hip - the Yajirobe
+	 * Katana rides there as a single copy - but it is still read straight from
+	 * {@code weapon_attributes} rather than a hardcoded list, so it tracks whatever the datapack
+	 * says: {@code katana} is {@code two_handed: true} while {@code sword} (the Brave Sword's
+	 * parent) is not, and unknown items default to two so nothing is ever silently hidden.
 	 *
 	 * <p>Two-handed weapons render once because that is EED's two-handed stance: it hides the off
 	 * hand when one is wielded, and DragonMineZ already hides the off-hand item in the hand for the
 	 * same reason ({@code DMZPlayerItemInHandLayer} returns an empty stack). A mirrored second copy
 	 * would contradict both.
-	 *
-	 * <p>Unknown weapons default to two slots so this never silently hides something.
 	 */
 	private static int allowedSlots(ItemStack stack) {
 		WeaponAttributes attributes = WeaponRegistry.getAttributes(stack);
@@ -137,19 +139,16 @@ public class TickHandler {
 	}
 
 	/**
-	 * Adds one back slot unless the back is full or it would duplicate a weapon that only takes a
-	 * single slot.
+	 * Adds one back slot unless the pair is full.
 	 *
-	 * <p>The back holds {@link #MAX_BACK_SLOTS} at once - two Brave Swords, a Z Sword and a Power
-	 * Pole together - so the cap is on slots, while the duplicate refusal below is the per-weapon
-	 * rule: one-handed weapons are deliberately allowed twice (two Brave Swords on the back is the
-	 * point of the duplicate slot), two-handed never are.
+	 * <p>No per-weapon refusal here: any two of the back weapons render together - two Brave
+	 * Swords, two Z Swords, one of each - so the old "two-handed never duplicates" rule would
+	 * have made {@code [z, z]} impossible while it is one of the states this slot pair exists to
+	 * show. The two-handed one-slot rule still governs the hip, via {@link #allowedSlots}.
 	 */
 	private static void addBackSlot(List<String> slots, ItemStack stack) {
 		if (slots.size() >= MAX_BACK_SLOTS) return;
-		String id = stack.getDescriptionId();
-		if (slots.contains(id) && allowedSlots(stack) == 1) return;
-		slots.add(id);
+		slots.add(stack.getDescriptionId());
 	}
 
 	static {
