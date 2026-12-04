@@ -7,18 +7,22 @@ import com.dragonminez.common.stats.StatsCapability;
 import com.dragonminez.common.stats.StatsData;
 import com.dragonminez.common.stats.StatsProvider;
 import com.dragonminez.common.stats.character.Status;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.SwordItem;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.registries.RegistryObject;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.SwordItem;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -80,6 +84,10 @@ public final class EnhancedEquipmentDisplayCompat {
 	private static Field blacklistField;
 	private static String[] bodyWeaponIds;
 	private static boolean announcedBlacklist;
+	/** Reconciles are logged once regardless of outcome - an empty result is itself the finding. */
+	private static boolean loggedReconcile;
+	/** description id -> registry id, built once from the item registry. */
+	private static Map<String, String> descriptionToRegistry;
 	/** Which of {@link #bodyWeaponIds()} we put in the blacklist, so we only ever remove ours. */
 	private static final Set<String> addedByUs = new HashSet<>();
 	private static String katanaId;
@@ -142,6 +150,12 @@ public final class EnhancedEquipmentDisplayCompat {
 
 			if (mutated && markDirtyMethod != null) markDirtyMethod.invoke(null);
 
+			if (!loggedReconcile) {
+				loggedReconcile = true;
+				LogUtil.info(Env.CLIENT, "EED reconcile: DragonMineZ draws {}, blacklist now {}",
+						rendered, blacklist);
+			}
+
 			if (mutated && !rendered.isEmpty() && !announcedBlacklist) {
 				announcedBlacklist = true;
 				LogUtil.info(Env.CLIENT, "Enhanced Equipment Display is off the slots DragonMineZ draws: {}",
@@ -170,8 +184,39 @@ public final class EnhancedEquipmentDisplayCompat {
 
 		Status status = data.getStatus();
 		if (status.getKatanaCount() > 0 && katanaId() != null) rendered.add(katanaId());
-		rendered.addAll(status.getBackWeapons());
+
+		for (String stored : status.getBackWeapons()) {
+			if (stored == null || stored.isEmpty()) continue;
+			rendered.add(toRegistryId(stored));
+		}
+
 		return rendered;
+	}
+
+	/**
+	 * Maps a stored back-weapon id to the registry id EED keys its blacklist by.
+	 *
+	 * <p>Not a prefix strip: {@code Status} stores {@code getDescriptionId()}, which is a
+	 * <em>translation</em> key - DragonMineZ's weapons come out as
+	 * {@code item.dragonminez.brave_sword}, with dots, while the registry id is
+	 * {@code dragonminez:brave_sword}. Stripping {@code item.} once produced
+	 * {@code dragonminez.brave_sword}, still no match, and EED kept drawing the weapon - which is
+	 * what the second, sheath-less Brave Sword in game was. Resolving through the item registry
+	 * cannot go wrong because it uses the same lookup EED does.
+	 */
+	private static String toRegistryId(String stored) {
+		if (descriptionToRegistry == null) {
+			Map<String, String> mapping = new HashMap<>();
+			for (RegistryObject<SwordItem> entry : SELF_RENDERED_BODY_WEAPONS) {
+				if (!entry.isPresent()) continue;
+				Item item = entry.get();
+				ResourceLocation key = ForgeRegistries.ITEMS.getKey(item);
+				if (key != null) mapping.put(item.getDescriptionId(), key.toString());
+			}
+			descriptionToRegistry = mapping;
+		}
+		String registryId = descriptionToRegistry.get(stored);
+		return registryId != null ? registryId : stored;
 	}
 
 	/** The Yajirobe katana's registry id, resolved once. */

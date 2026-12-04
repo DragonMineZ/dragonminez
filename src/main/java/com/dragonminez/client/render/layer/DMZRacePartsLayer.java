@@ -1,5 +1,7 @@
 package com.dragonminez.client.render.layer;
 
+import com.dragonminez.Env;
+import com.dragonminez.LogUtil;
 import com.dragonminez.client.render.effects.CandyEffect;
 import com.dragonminez.client.render.DMZRendererCache;
 import com.dragonminez.Reference;
@@ -80,6 +82,7 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 	private static  float BRAVE_BACK_SCALE = 0.9F;
 	/** Lateral gap between the two back-weapon slots, in geo units (16 = one block). */
 	private static  float BACK_WEAPON_SLOT2_OFFSET = 4.0F;
+	private static boolean loggedBackSlots;
 	private static final ResourceLocation POWER_POLE_TEXTURE = ResourceLocation.fromNamespaceAndPath(Reference.MOD_ID, "textures/item/weapons/power_pole.png");
 
 	private static final ResourceLocation WEIGHTED_ITEMS_MODEL = ResourceLocation.fromNamespaceAndPath(Reference.MOD_ID, "geo/entity/races/weighted_items.geo.json");
@@ -765,6 +768,14 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 		}
 
 		List<String> backSlots = stats.getStatus().getBackWeapons();
+		if (!backSlots.isEmpty() && !loggedBackSlots) {
+			// Attributes any duplicate sword: one entry here means DragonMineZ drew exactly one,
+			// so a second one on screen came from Enhanced Equipment Display's item-renderer path
+			// (which is also why it would have no sheath).
+			loggedBackSlots = true;
+			LogUtil.info(Env.CLIENT, "renderSword drawing {} slot(s) {} on bone '{}'",
+					backSlots.size(), backSlots, playerBodyBone.getName());
+		}
 		for (int slot = 0; slot < backSlots.size(); slot++) {
 			String backWeapon = backSlots.get(slot);
 			if (backWeapon == null || backWeapon.isEmpty()) continue;
