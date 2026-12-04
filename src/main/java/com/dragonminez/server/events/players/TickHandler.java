@@ -5,6 +5,9 @@ import com.dragonminez.Reference;
 import com.dragonminez.common.combat.SilentDamage;
 import com.dragonminez.common.combat.clash.StrikeClash;
 import com.dragonminez.common.combat.logic.player.MeleeWindupTracker;
+import com.dragonminez.common.combat.logic.player.PlayerAttackHelper;
+import com.dragonminez.common.combat.logic.weapon.WeaponRegistry;
+import com.dragonminez.common.combat.weapon.WeaponAttributes;
 import com.dragonminez.common.config.ConfigManager;
 import com.dragonminez.common.config.FormConfig;
 import com.dragonminez.common.events.DMZEvent;
@@ -106,6 +109,47 @@ public class TickHandler {
 	private static final Map<UUID, Integer> auraLightLevels = new HashMap<>();
 	private static final Map<UUID, Integer> forceKillGraceByPlayer = new HashMap<>();
 	private static final Map<UUID, Integer> otherworldTpGraceByPlayer = new HashMap<>();
+
+	/**
+	 * How many weapons the back carries: the two mirrored slots. That is every pair the models
+	 * can place without colliding - two Brave Swords, two Z Swords, or one of each - and never
+	 * four, because a third weapon's grip sits near the spine like the others and sweeps the same
+	 * way as one of the pair, so it rides over it instead of beside it.
+	 *
+	 * <p>The Power Pole shares these slots rather than getting one of its own.
+	 */
+	private static final int MAX_BACK_SLOTS = 2;
+
+	/**
+	 * How many copies of one weapon its slot system may show: two-handed one, one-handed two.
+	 * Since the back pair takes any two weapons this now only governs the hip - the Yajirobe
+	 * Katana rides there as a single copy - but it is still read straight from
+	 * {@code weapon_attributes} rather than a hardcoded list, so it tracks whatever the datapack
+	 * says: {@code katana} is {@code two_handed: true} while {@code sword} (the Brave Sword's
+	 * parent) is not, and unknown items default to two so nothing is ever silently hidden.
+	 *
+	 * <p>Two-handed weapons render once because that is EED's two-handed stance: it hides the off
+	 * hand when one is wielded, and DragonMineZ already hides the off-hand item in the hand for the
+	 * same reason ({@code DMZPlayerItemInHandLayer} returns an empty stack). A mirrored second copy
+	 * would contradict both.
+	 */
+	private static int allowedSlots(ItemStack stack) {
+		WeaponAttributes attributes = WeaponRegistry.getAttributes(stack);
+		return attributes != null && attributes.isTwoHanded() ? 1 : 2;
+	}
+
+	/**
+	 * Adds one back slot unless the pair is full.
+	 *
+	 * <p>No per-weapon refusal here: any two of the back weapons render together - two Brave
+	 * Swords, two Z Swords, one of each - so the old "two-handed never duplicates" rule would
+	 * have made {@code [z, z]} impossible while it is one of the states this slot pair exists to
+	 * show. The two-handed one-slot rule still governs the hip, via {@link #allowedSlots}.
+	 */
+	private static void addBackSlot(List<String> slots, ItemStack stack) {
+		if (slots.size() >= MAX_BACK_SLOTS) return;
+		slots.add(stack.getDescriptionId());
+	}
 
 	static {
 		registerActionModeHandlers();
@@ -378,13 +422,44 @@ public class TickHandler {
 			else unlitFlySprintAura.remove(playerId);
 
 			if (tickCounter % 5 == 0) {
-				boolean hasYajirobe = serverPlayer.getInventory().hasAnyOf(Set.of(MainItems.KATANA_YAJIROBE.get()));
 				boolean holdingYajirobe = serverPlayer.getMainHandItem().getItem() == MainItems.KATANA_YAJIROBE.get() || serverPlayer.getOffhandItem().getItem() == MainItems.KATANA_YAJIROBE.get();
-				boolean renderKatanaTarget = hasYajirobe && !holdingYajirobe;
+
+				// Two hip slots, so count the stowed katanas rather than asking whether any exist -
+				// the old boolean could only ever express one, so a second katana simply vanished.
+				// Held copies are skipped: the one in your hand is drawn unsheathed and must not
+				// appear on the hip as well. Off-hand is the last slot of the inventory container.
+				// Held copies are skipped by identity: Player.getMainHandItem() and getOffhandItem()
+				// hand back the inventory's own stack object, so the held copy is excluded without
+				// needing the slot index (getSelected() returns an ItemStack, not an int).
+				ItemStack heldMain = serverPlayer.getMainHandItem();
+				ItemStack heldOff = serverPlayer.getOffhandItem();
+				// A two-handed weapon or tool takes both hands, so nothing is being wielded from
+				// the off hand while one is up: its copy is carried, not held. Both slot systems
+				// read this - the hip below and the back further down - so an off-hand copy never
+				// claims a blade-in-hand slot, and never leaves the DragonMineZ draw set either.
+				// That set is what feeds EED's blacklist, and dropping the item from it (which is
+				// what 2640b27 did) handed the Brave Sword to EED's body display. Computed here
+				// because the hip block runs first.
+				boolean twoHandedWield = PlayerAttackHelper.isTwoHandedWielding(serverPlayer);
+				// The Yajirobe katana is two-handed (katana.json sets "two_handed"), so it takes one
+				// slot - a second copy stays off the right hip rather than stacking two copies of
+				// the same model, which is EED's two-handed stance applied to our own render.
+				int maxKatanaSlots = allowedSlots(MainItems.KATANA_YAJIROBE.get().getDefaultInstance());
+				int katanaCount = 0;
+				int containerSize = serverPlayer.getInventory().getContainerSize();
+				for (int i = 0; i < containerSize && katanaCount < maxKatanaSlots; i++) {
+					ItemStack stack = serverPlayer.getInventory().getItem(i);
+					if (stack.isEmpty() || stack.getItem() != MainItems.KATANA_YAJIROBE.get()) continue;
+					// The main-hand copy is drawn in the hand; the off-hand copy is too, unless
+					// two-handing hides it there - then it counts as carried and shows on the hip.
+					if (stack == heldMain || (stack == heldOff && !twoHandedWield)) continue;
+					katanaCount++;
+				}
+				boolean renderKatanaTarget = katanaCount > 0;
 
 				boolean playedSound = false;
 
-				if (data.getStatus().isRenderKatana() != renderKatanaTarget) {
+				if (data.getStatus().getKatanaCount() > 0 != renderKatanaTarget) {
 					if (renderKatanaTarget) {
 						serverPlayer.level().playSound(null, serverPlayer.blockPosition(), MainSounds.SWORD_IN.get(), SoundSource.PLAYERS, 1.0F, 1.0F);
 						playedSound = true;
@@ -392,39 +467,54 @@ public class TickHandler {
 						serverPlayer.level().playSound(null, serverPlayer.blockPosition(), MainSounds.SWORD_OUT.get(), SoundSource.PLAYERS, 1.0F, 1.0F);
 						playedSound = true;
 					}
-					data.getStatus().setRenderKatana(renderKatanaTarget);
 				}
+				// Set unconditionally: going from one katana to two changes no boolean and so would
+				// never have reached the client, leaving the right hip empty.
+				if (data.getStatus().getKatanaCount() != katanaCount) data.getStatus().setKatanaCount(katanaCount);
 
-				ItemStack heldWeapon = ItemStack.EMPTY;
-				ItemStack stowedWeapon = ItemStack.EMPTY;
+				// Held is decided by inventory slot, not by item, and BOTH hands are recorded. Only
+				// ever keeping the first one meant a back weapon held in the off hand was neither
+				// held nor stowed whenever the main hand held another - it vanished, which is why
+				// the sheath disappeared from the back in that case.
+				// Inventory.selected is the hotbar slot; off-hand is the last slot of the container
+				// (Inventory.getContainerSize() = items + armor + offhand).
+				int selectedSlot = serverPlayer.getInventory().selected;
+				int offHandSlot = serverPlayer.getInventory().getContainerSize() - 1;
+
+				// twoHandedWield is computed with the hip block above.
+				//
+				// While two-handing, the off-hand copy is carried rather than held: it must not
+				// be recorded as a blade in hand (both hands are on the main weapon), but it
+				// must not be dropped from this capture either. Dropping it removed the weapon
+				// from Status.backWeapons, and renderedBodyWeapons builds EED's blacklist from
+				// exactly that - so EED drew the Brave Sword itself while both hands were on the
+				// main weapon, instead of us drawing it sheathed. It goes to the front of the
+				// stowed list: the copy the player can see being carried wins the slot over one
+				// that merely sits in the hotbar.
+				List<ItemStack> heldWeapons = new ArrayList<>(2);
+				List<ItemStack> stowedWeapons = new ArrayList<>(2);
 				for (int i = 0; i < serverPlayer.getInventory().getContainerSize(); i++) {
 					ItemStack stack = serverPlayer.getInventory().getItem(i);
 					if (stack.isEmpty()) continue;
 					Item item = stack.getItem();
+					if (item != MainItems.Z_SWORD.get() && item != MainItems.BRAVE_SWORD.get()
+							&& item != MainItems.POWER_POLE.get()) continue;
 
-					if (item == MainItems.Z_SWORD.get() || item == MainItems.BRAVE_SWORD.get() || item == MainItems.POWER_POLE.get()) {
-						boolean isHeld = serverPlayer.getMainHandItem().getItem() == item || serverPlayer.getOffhandItem().getItem() == item;
-						if (isHeld) {
-							if (heldWeapon == ItemStack.EMPTY) heldWeapon = item.getDefaultInstance();
-						} else if (stowedWeapon == ItemStack.EMPTY) {
-							stowedWeapon = item.getDefaultInstance();
+					if (i == selectedSlot || i == offHandSlot) {
+						if (twoHandedWield && i == offHandSlot) {
+							stowedWeapons.add(0, stack);
+						} else if (heldWeapons.size() < 2) {
+							heldWeapons.add(stack);
 						}
+					} else {
+						stowedWeapons.add(stack);
 					}
 				}
 
-				// A held weapon takes the slot, because its sheath is the one that should stay
-				// on the back. The Z Sword is the exception: it has no sheath bone and renders
-				// nothing while held, so letting it claim the slot would blank the back and
-				// hide a weapon that is genuinely stowed there.
-				boolean heldHasSheath = heldWeapon != ItemStack.EMPTY && heldWeapon.getItem() != MainItems.Z_SWORD.get();
-				ItemStack backItem;
-				if (heldHasSheath) backItem = heldWeapon;
-				else if (stowedWeapon != ItemStack.EMPTY) backItem = stowedWeapon;
-				else backItem = heldWeapon;
+				boolean weaponDrawn = !heldWeapons.isEmpty();
 
-				boolean weaponDrawn = heldWeapon != ItemStack.EMPTY;
-
-				String newBackWeapon = backItem != ItemStack.EMPTY ? backItem.getDescriptionId() : "";
+				String newBackWeapon = !heldWeapons.isEmpty() ? heldWeapons.get(0).getDescriptionId()
+						: (stowedWeapons.isEmpty() ? "" : stowedWeapons.get(0).getDescriptionId());
 				String currentBackWeapon = data.getStatus().getBackWeapon();
 				// Edge detection only, never read by the client, so it stays out of StatsData and
 				// its save contract. Same idiom as dmz_ki_anim_active further up this method.
@@ -444,7 +534,21 @@ public class TickHandler {
 				}
 
 				if (weaponDrawn != wasDrawn) serverPlayer.getPersistentData().putBoolean("dmz_weapon_drawn", weaponDrawn);
-				if (!currentBackWeapon.equals(newBackWeapon)) data.getStatus().setBackWeapon(newBackWeapon);
+
+				// Held copies lead, then the stowed ones, capped at MAX_BACK_SLOTS. Leading with
+				// the held copies is what lets the renderer tell a sheathed copy from a blade in
+				// the hand by slot index. Deliberately NOT de-duplicated by id: two swords with the
+				// same id both have to show, which is the entire point of a duplicate slot.
+				List<String> backSlots = new ArrayList<>(MAX_BACK_SLOTS);
+				for (ItemStack held : heldWeapons) addBackSlot(backSlots, held);
+				for (ItemStack extra : stowedWeapons) addBackSlot(backSlots, extra);
+
+				// How many leading slots are blades-in-hand. renderSword reads this to choose
+				// between an empty sheath and a whole sword; asking isHolding(item) instead made
+				// both hands' copies look held.
+				int heldCount = Math.min(heldWeapons.size(), backSlots.size());
+				data.getStatus().setBackWeapons(backSlots);
+				data.getStatus().setBackWeaponHeldCount(heldCount);
 
 				ItemStack scouterStack = CuriosUtil.getFirstStackForItem(serverPlayer, "head_tech", "scouter");
 				if (!scouterStack.isEmpty()) {

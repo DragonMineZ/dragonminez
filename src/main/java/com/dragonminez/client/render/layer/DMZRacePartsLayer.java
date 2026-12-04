@@ -1,5 +1,7 @@
 package com.dragonminez.client.render.layer;
 
+import com.dragonminez.Env;
+import com.dragonminez.LogUtil;
 import com.dragonminez.client.render.effects.CandyEffect;
 import com.dragonminez.client.render.DMZRendererCache;
 import com.dragonminez.Reference;
@@ -78,6 +80,7 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 	private static  float BRAVE_BACK_ROT_Y = 0.0F;
 	private static  float BRAVE_BACK_ROT_Z = 135.0f;
 	private static  float BRAVE_BACK_SCALE = 0.9F;
+	private static boolean loggedBackSlots;
 	private static final ResourceLocation POWER_POLE_TEXTURE = ResourceLocation.fromNamespaceAndPath(Reference.MOD_ID, "textures/item/weapons/power_pole.png");
 
 	private static final ResourceLocation WEIGHTED_ITEMS_MODEL = ResourceLocation.fromNamespaceAndPath(Reference.MOD_ID, "geo/entity/races/weighted_items.geo.json");
@@ -123,11 +126,16 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 			var stats = StatsProvider.get(StatsCapability.INSTANCE, animatable).orElse(new StatsData(animatable));
 			if ("body".equals(anchor) && !animatable.isSpectator() && stats.getStatus().isHasCreatedCharacter()) {
 				boolean isOozaru = stats.getCharacter().getActiveForm() != null && stats.getCharacter().getActiveForm().contains("ozaru");
-				if (!isOozaru && stats.getStatus().isRenderKatana()) {
+				if (!isOozaru && stats.getStatus().getKatanaCount() > 0) {
 					BakedGeoModel yajirobeModel = getGeoModel().getBakedModel(YAJIROBE_SWORD_MODEL);
 					if (yajirobeModel != null) {
 						RenderType type = RenderType.entityCutoutNoCull(YAJIROBE_SWORD_TEXTURE);
-						renderWeaponFromBodyAnchor(yajirobeModel, "katana", playerBone, poseStack, bufferSource, animatable, type, partialTick, packedLight, 1.0f);
+						for (int slot = 0; slot < Math.min(stats.getStatus().getKatanaCount(), 2); slot++) {
+							poseStack.pushPose();
+							if (slot > 0) mirrorToOtherSide(poseStack, playerBone);
+							renderWeaponFromBodyAnchor(yajirobeModel, "katana", playerBone, poseStack, bufferSource, animatable, type, partialTick, packedLight, 1.0f);
+							poseStack.popPose();
+						}
 					}
 				}
 			}
@@ -731,46 +739,102 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 	}
 
 	private void renderSword(PoseStack poseStack, T animatable, GeoBone playerBodyBone, MultiBufferSource bufferSource, float partialTick, int packedLight) {
+		// These renders stay DragonMineZ's even when Enhanced Equipment Display is installed.
+		// EED draws the plain item, whose renderer hides the sheath/holster bone, so it cannot
+		// show the sheathed state this method exists for - see EnhancedEquipmentDisplayCompat,
+		// which keeps EED off these four instead of making us stand down.
 		var statsCap = StatsProvider.get(StatsCapability.INSTANCE, animatable);
 		var stats = statsCap.orElse(new StatsData(animatable));
 
 		if (!stats.getStatus().isHasCreatedCharacter()) return;
 		if (stats.getCharacter().getActiveFormData() != null && stats.getCharacter().getActiveForm().contains("ozaru")) return;
 
-		if (stats.getStatus().isRenderKatana()) {
+		// Two hip slots: slot zero is the left hip, unchanged from the single-katana behaviour, and
+		// slot one is mirrored onto the right hip so a second katana is visible instead of dropped.
+		int katanaSlots = Math.min(stats.getStatus().getKatanaCount(), 2);
+		if (katanaSlots > 0) {
 			BakedGeoModel yajirobeModel = getGeoModel().getBakedModel(YAJIROBE_SWORD_MODEL);
 			if (yajirobeModel != null) {
 				RenderType type = RenderType.entityCutoutNoCull(YAJIROBE_SWORD_TEXTURE);
-				renderWeaponFromBodyAnchor(yajirobeModel, "katana", playerBodyBone, poseStack, bufferSource, animatable, type, partialTick, packedLight, 1.0f);
+				for (int slot = 0; slot < katanaSlots; slot++) {
+					poseStack.pushPose();
+					if (slot > 0) mirrorToOtherSide(poseStack, playerBodyBone);
+					renderWeaponFromBodyAnchor(yajirobeModel, "katana", playerBodyBone, poseStack, bufferSource, animatable, type, partialTick, packedLight, 1.0f);
+					poseStack.popPose();
+				}
 			}
 		}
 
-		String backWeapon = stats.getStatus().getBackWeapon();
+		List<String> backSlots = stats.getStatus().getBackWeapons();
+		if (!backSlots.isEmpty() && !loggedBackSlots) {
+			// Attributes any duplicate sword: one entry here means DragonMineZ drew exactly one,
+			// so a second one on screen came from Enhanced Equipment Display's item-renderer path
+			// (which is also why it would have no sheath).
+			loggedBackSlots = true;
+			LogUtil.info(Env.CLIENT, "renderSword drawing {} slot(s), {} of them blades in hand, {} on bone '{}'",
+					backSlots.size(), stats.getStatus().getBackWeaponHeldCount(), backSlots, playerBodyBone.getName());
+		}
+		for (int slot = 0; slot < backSlots.size(); slot++) {
+			String backWeapon = backSlots.get(slot);
+			if (backWeapon == null || backWeapon.isEmpty()) continue;
 
-		if (backWeapon == null || backWeapon.isEmpty()) return;
+			// Which slots are blades currently in a hand. Computed server-side and synced with the
+			// slot list, so it is right when BOTH hands hold a weapon - which is the case
+			// isHolding(item) got wrong: a sword in the off hand looked held whenever the main hand
+			// held a different one, and two copies of one item both looked held.
+			boolean heldCopy = slot < stats.getStatus().getBackWeaponHeldCount();
 
-		// backWeapon only names the weapon the player owns. Whether it is in hand right now
-		// is read straight off the entity, which costs no server round trip, so the sheath
-		// never blinks out while a stale value catches up. Held items are synced for every
-		// player, so this is correct for other players too.
-		if (backWeapon.equals(MainItems.POWER_POLE.get().getDescriptionId())) {
-			renderPowerPoleOnBack(poseStack, animatable, playerBodyBone, bufferSource, partialTick, packedLight, isHolding(animatable, MainItems.POWER_POLE.get()));
-		} else if (backWeapon.equals(MainItems.Z_SWORD.get().getDescriptionId())) {
-			// The Z Sword model carries no sheath bone, so it just leaves the back when drawn.
-			if (!isHolding(animatable, MainItems.Z_SWORD.get())) {
-				BakedGeoModel zModel = getGeoModel().getBakedModel(Z_SWORD_MODEL);
-				if (zModel != null) {
-					RenderType type = RenderType.entityCutoutNoCull(Z_SWORD_TEXTURE);
-					renderWeaponFromBodyAnchor(zModel, "espada", playerBodyBone, poseStack, bufferSource, animatable, type, partialTick, packedLight, 1.0f);
+			poseStack.pushPose();
+			if (slot > 0) mirrorToOtherSide(poseStack, playerBodyBone);
+
+			// Which slot holds which weapon is synced in the same Status the sheath reads from, so
+			// there is no round trip and a stale value cannot blink the sheath away.
+			if (backWeapon.equals(MainItems.POWER_POLE.get().getDescriptionId())) {
+				renderPowerPoleOnBack(poseStack, animatable, playerBodyBone, bufferSource, partialTick, packedLight,
+						heldCopy);
+			} else if (backWeapon.equals(MainItems.Z_SWORD.get().getDescriptionId())) {
+				// The Z Sword model carries no sheath bone, so the held copy leaves the back -
+				// a second, stowed one still draws.
+				if (!heldCopy) {
+					BakedGeoModel zModel = getGeoModel().getBakedModel(Z_SWORD_MODEL);
+					if (zModel != null) {
+						RenderType type = RenderType.entityCutoutNoCull(Z_SWORD_TEXTURE);
+						renderWeaponFromBodyAnchor(zModel, "espada", playerBodyBone, poseStack, bufferSource, animatable, type, partialTick, packedLight, 1.0f);
+					}
 				}
+			} else if (backWeapon.equals(MainItems.BRAVE_SWORD.get().getDescriptionId())) {
+				renderBraveSwordOnBack(poseStack, animatable, playerBodyBone, bufferSource, partialTick, packedLight,
+						heldCopy);
 			}
-		} else if (backWeapon.equals(MainItems.BRAVE_SWORD.get().getDescriptionId())) {
-			renderBraveSwordOnBack(poseStack, animatable, playerBodyBone, bufferSource, partialTick, packedLight, isHolding(animatable, MainItems.BRAVE_SWORD.get()));
+
+			poseStack.popPose();
 		}
 	}
 
-	private static boolean isHolding(AbstractClientPlayer player, Item item) {
-		return player.getMainHandItem().is(item) || player.getOffhandItem().is(item);
+	/**
+	 * Reflects a back-weapon slot about the body's centre line, so the second sword lands on the
+	 * opposite side of the back instead of stacking on the first.
+	 *
+	 * <p>Deliberately a <em>pure</em> reflection with no lateral offset. The earlier version added
+	 * +4 units to the offset, and with the transform evaluating to {@code x' = offset - x} and the
+	 * weapon pivoting near {@code x = -7}, slot zero sat correctly on the back while slot one landed
+	 * around {@code +11} - roughly half a body to the right of the player. Dropping the offset makes
+	 * the pair symmetric about the centre by construction, which is also why there is nothing here
+	 * left to tune by eye.
+	 *
+	 * <p>The flip is about the <em>body bone's own pivot</em> rather than the current pose origin,
+	 * otherwise the reflection lands wherever the pose happens to be and the weapon jumps off the
+	 * back. Reflecting is safe because every back-weapon model is drawn with
+	 * {@code entityCutoutNoCull}, so the flipped winding is never culled.
+	 */
+	private static void mirrorToOtherSide(PoseStack poseStack, GeoBone playerBodyBone) {
+		float pivotX = playerBodyBone.getPivotX();
+		float pivotY = playerBodyBone.getPivotY();
+		float pivotZ = playerBodyBone.getPivotZ();
+
+		poseStack.translate(pivotX, pivotY, pivotZ);
+		poseStack.scale(-1.0F, 1.0F, 1.0F);
+		poseStack.translate(-pivotX, -pivotY, -pivotZ);
 	}
 
 	/**

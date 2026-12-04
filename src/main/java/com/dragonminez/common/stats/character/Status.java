@@ -10,7 +10,9 @@ import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -64,8 +66,30 @@ public class Status {
 	private boolean potaraBeetle;
 	private CompoundTag originalAppearance;
 	private boolean androidUpgraded;
-	private boolean renderKatana;
-	private String backWeapon;
+	/**
+	 * How many Yajirobe katanas sit on the hips, capped at the two the model has anchors for.
+	 *
+	 * <p>Was a boolean, which could only ever draw one - so a player carrying a second katana saw it
+	 * vanish. Slot zero is the left hip (unchanged), slot one is mirrored to the right hip.
+	 */
+	private int katanaCount;
+	/**
+	 * The weapons shown on the back, one id per slot, in render order.
+	 *
+	 * <p>Was a single {@code String}, which made {@code z_sword}, {@code power_pole} and
+	 * {@code brave_sword} fight over one slot - only ever one of the three could be drawn. Kept
+	 * serialising to the {@code BackWeapon} key as a comma-joined string so existing saves load
+	 * unchanged (a single id splits to a single slot).
+	 */
+	private List<String> backWeapons = new ArrayList<>();
+	/**
+	 * How many leading entries of {@link #backWeapons} are the copies currently held in a hand.
+	 *
+	 * <p>Slot-level because item-level does not work: with a weapon in each hand, asking
+	 * {@code isHolding(item)} makes both copies look held, and both look sheath-less. This says
+	 * exactly which slots are the ones whose blade is not on the back.
+	 */
+	private int backWeaponHeldCount;
 	private String scouterItem;
 	private String pothalaColor;
 	private boolean isPermanentAura;
@@ -133,8 +157,9 @@ public class Status {
 		this.potaraBeetle = false;
 		this.originalAppearance = new CompoundTag();
 		this.androidUpgraded = false;
-		this.renderKatana = false;
-		this.backWeapon = "";
+		this.katanaCount = 0;
+		this.backWeapons.clear();
+		this.backWeaponHeldCount = 0;
 		this.scouterItem = "";
 		this.pothalaColor = "";
 		this.isPermanentAura = false;
@@ -202,8 +227,9 @@ public class Status {
 		this.potaraBeetle = false;
 		this.originalAppearance = new CompoundTag();
 		this.androidUpgraded = false;
-		this.renderKatana = false;
-		this.backWeapon = "";
+		this.katanaCount = 0;
+		this.backWeapons.clear();
+		this.backWeaponHeldCount = 0;
 		this.scouterItem = "";
 		this.pothalaColor = "";
 		this.isPermanentAura = false;
@@ -264,6 +290,17 @@ public class Status {
 		return dimensionId != null && this.visitedDimensions.contains(dimensionId);
 	}
 
+	/**
+	 * The primary back weapon - slot zero - or empty when the back is clear.
+	 *
+	 * <p>Lombok generates {@link #getBackWeapons()} for the list; this keeps the single-slot read
+	 * that the sheathing-sound edge detection in {@code TickHandler} and the legacy save format
+	 * both depend on.
+	 */
+	public String getBackWeapon() {
+		return backWeapons.isEmpty() ? "" : backWeapons.get(0);
+	}
+
 	public CompoundTag save() {
 		CompoundTag tag = new CompoundTag();
 		tag.putBoolean("IsAlive", isAlive);
@@ -307,8 +344,12 @@ public class Status {
 		tag.putBoolean("PotaraBeetle", potaraBeetle);
 		tag.put("OriginalAppearance", originalAppearance);
 		tag.putBoolean("AndroidUpgraded", androidUpgraded);
-		tag.putBoolean("RenderKatana", renderKatana);
-		tag.putString("BackWeapon", backWeapon);
+		// Both keys: a boolean that still reads correctly in an older build, and the count that
+		// says how many of them to draw.
+		tag.putBoolean("RenderKatana", katanaCount > 0);
+		tag.putInt("KatanaCount", katanaCount);
+		tag.putString("BackWeapon", String.join(",", backWeapons));
+		tag.putInt("BackWeaponHeld", backWeaponHeldCount);
 		tag.putString("ScouterItem", scouterItem);
 		tag.putString("PothalaColor", pothalaColor);
 		tag.putBoolean("IsPermanentAura", isPermanentAura);
@@ -384,8 +425,13 @@ public class Status {
 		if (tag.contains("OriginalAppearance")) this.originalAppearance = tag.getCompound("OriginalAppearance");
 		else this.originalAppearance = new CompoundTag();
 		this.androidUpgraded = tag.getBoolean("AndroidUpgraded");
-		this.renderKatana = tag.getBoolean("RenderKatana");
-		this.backWeapon = tag.getString("BackWeapon");
+		this.katanaCount = tag.contains("KatanaCount") ? tag.getInt("KatanaCount") : (tag.getBoolean("RenderKatana") ? 1 : 0);
+		this.backWeapons.clear();
+		this.backWeaponHeldCount = 0;
+		for (String id : tag.getString("BackWeapon").split(",")) {
+			if (!id.isBlank()) this.backWeapons.add(id.trim());
+		}
+		this.backWeaponHeldCount = tag.getInt("BackWeaponHeld");
 		this.scouterItem = tag.getString("ScouterItem");
 		this.pothalaColor = tag.getString("PothalaColor");
 		this.isPermanentAura = tag.getBoolean("IsPermanentAura");
@@ -458,8 +504,11 @@ public class Status {
 		this.potaraBeetle = other.potaraBeetle;
 		this.originalAppearance = other.originalAppearance.copy();
 		this.androidUpgraded = other.androidUpgraded;
-		this.renderKatana = other.renderKatana;
-		this.backWeapon = other.backWeapon;
+		this.katanaCount = other.katanaCount;
+		this.backWeapons.clear();
+		this.backWeaponHeldCount = 0;
+		this.backWeapons.addAll(other.backWeapons);
+		this.backWeaponHeldCount = other.backWeaponHeldCount;
 		this.pothalaColor = other.pothalaColor;
 		this.scouterItem = other.scouterItem;
 		this.isPermanentAura = other.isPermanentAura;
