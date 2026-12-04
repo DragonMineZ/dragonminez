@@ -82,6 +82,14 @@ public class Status {
 	 * unchanged (a single id splits to a single slot).
 	 */
 	private List<String> backWeapons = new ArrayList<>();
+	/**
+	 * How many leading entries of {@link #backWeapons} are the copies currently held in a hand.
+	 *
+	 * <p>Slot-level because item-level does not work: with a weapon in each hand, asking
+	 * {@code isHolding(item)} makes both copies look held, and both look sheath-less. This says
+	 * exactly which slots are the ones whose blade is not on the back.
+	 */
+	private int backWeaponHeldCount;
 	private String scouterItem;
 	private String pothalaColor;
 	private boolean isPermanentAura;
@@ -151,6 +159,7 @@ public class Status {
 		this.androidUpgraded = false;
 		this.katanaCount = 0;
 		this.backWeapons.clear();
+		this.backWeaponHeldCount = 0;
 		this.scouterItem = "";
 		this.pothalaColor = "";
 		this.isPermanentAura = false;
@@ -220,6 +229,7 @@ public class Status {
 		this.androidUpgraded = false;
 		this.katanaCount = 0;
 		this.backWeapons.clear();
+		this.backWeaponHeldCount = 0;
 		this.scouterItem = "";
 		this.pothalaColor = "";
 		this.isPermanentAura = false;
@@ -339,6 +349,7 @@ public class Status {
 		tag.putBoolean("RenderKatana", katanaCount > 0);
 		tag.putInt("KatanaCount", katanaCount);
 		tag.putString("BackWeapon", String.join(",", backWeapons));
+		tag.putInt("BackWeaponHeld", backWeaponHeldCount);
 		tag.putString("ScouterItem", scouterItem);
 		tag.putString("PothalaColor", pothalaColor);
 		tag.putBoolean("IsPermanentAura", isPermanentAura);
@@ -416,9 +427,11 @@ public class Status {
 		this.androidUpgraded = tag.getBoolean("AndroidUpgraded");
 		this.katanaCount = tag.contains("KatanaCount") ? tag.getInt("KatanaCount") : (tag.getBoolean("RenderKatana") ? 1 : 0);
 		this.backWeapons.clear();
+		this.backWeaponHeldCount = 0;
 		for (String id : tag.getString("BackWeapon").split(",")) {
 			if (!id.isBlank()) this.backWeapons.add(id.trim());
 		}
+		this.backWeaponHeldCount = tag.getInt("BackWeaponHeld");
 		this.scouterItem = tag.getString("ScouterItem");
 		this.pothalaColor = tag.getString("PothalaColor");
 		this.isPermanentAura = tag.getBoolean("IsPermanentAura");
@@ -493,7 +506,9 @@ public class Status {
 		this.androidUpgraded = other.androidUpgraded;
 		this.katanaCount = other.katanaCount;
 		this.backWeapons.clear();
+		this.backWeaponHeldCount = 0;
 		this.backWeapons.addAll(other.backWeapons);
+		this.backWeaponHeldCount = other.backWeaponHeldCount;
 		this.pothalaColor = other.pothalaColor;
 		this.scouterItem = other.scouterItem;
 		this.isPermanentAura = other.isPermanentAura;

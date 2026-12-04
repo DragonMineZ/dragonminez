@@ -414,14 +414,16 @@ public class TickHandler {
 				// never have reached the client, leaving the right hip empty.
 				if (data.getStatus().getKatanaCount() != katanaCount) data.getStatus().setKatanaCount(katanaCount);
 
-				// Held is decided by inventory slot, not by item. Comparing items made a second,
-				// stowed copy of the weapon in your hand also count as held, so it never reached the
-				// back - which is exactly what stopped two swords of the same id both being shown.
-				// Inventory.selected is the hotbar slot; off-hand is the last slot of the container.
+				// Held is decided by inventory slot, not by item, and BOTH hands are recorded. Only
+				// ever keeping the first one meant a back weapon held in the off hand was neither
+				// held nor stowed whenever the main hand held another - it vanished, which is why
+				// the sheath disappeared from the back in that case.
+				// Inventory.selected is the hotbar slot; off-hand is the last slot of the container
+				// (Inventory.getContainerSize() = items + armor + offhand).
 				int selectedSlot = serverPlayer.getInventory().selected;
 				int offHandSlot = serverPlayer.getInventory().getContainerSize() - 1;
 
-				ItemStack heldWeapon = ItemStack.EMPTY;
+				List<ItemStack> heldWeapons = new ArrayList<>(2);
 				List<ItemStack> stowedWeapons = new ArrayList<>(2);
 				for (int i = 0; i < serverPlayer.getInventory().getContainerSize(); i++) {
 					ItemStack stack = serverPlayer.getInventory().getItem(i);
@@ -431,15 +433,15 @@ public class TickHandler {
 							&& item != MainItems.POWER_POLE.get()) continue;
 
 					if (i == selectedSlot || i == offHandSlot) {
-						if (heldWeapon == ItemStack.EMPTY) heldWeapon = item.getDefaultInstance();
+						if (heldWeapons.size() < 2) heldWeapons.add(stack);
 					} else {
 						stowedWeapons.add(stack);
 					}
 				}
 
-				boolean weaponDrawn = heldWeapon != ItemStack.EMPTY;
+				boolean weaponDrawn = !heldWeapons.isEmpty();
 
-				String newBackWeapon = !heldWeapon.isEmpty() ? heldWeapon.getDescriptionId()
+				String newBackWeapon = !heldWeapons.isEmpty() ? heldWeapons.get(0).getDescriptionId()
 						: (stowedWeapons.isEmpty() ? "" : stowedWeapons.get(0).getDescriptionId());
 				String currentBackWeapon = data.getStatus().getBackWeapon();
 				// Edge detection only, never read by the client, so it stays out of StatsData and
@@ -461,18 +463,26 @@ public class TickHandler {
 
 				if (weaponDrawn != wasDrawn) serverPlayer.getPersistentData().putBoolean("dmz_weapon_drawn", weaponDrawn);
 
-				// Held copy leads, then the stowed ones, capped at two. Leading with the held copy is
-				// what lets the renderer ask "is slot 0 the weapon in my hand" to pick between an
-				// empty sheath and a full sword - a question that is meaningless if a stowed copy can
-				// come first. Deliberately NOT de-duplicated by id: two swords with the same id both
-				// have to show, which is the entire point of having a second slot.
+				// Held copies lead, then the stowed ones, capped at two. Leading with the held copies
+				// is what lets the renderer tell a sheathed copy from a blade in the hand by slot
+				// index. Deliberately NOT de-duplicated by id: two swords with the same id both have
+				// to show, which is the entire point of having a second slot.
 				List<String> backSlots = new ArrayList<>(2);
-				if (weaponDrawn) backSlots.add(heldWeapon.getDescriptionId());
+				for (ItemStack held : heldWeapons) {
+					if (backSlots.size() >= 2) break;
+					backSlots.add(held.getDescriptionId());
+				}
 				for (ItemStack extra : stowedWeapons) {
 					if (backSlots.size() >= 2) break;
 					backSlots.add(extra.getDescriptionId());
 				}
-				if (!data.getStatus().getBackWeapons().equals(backSlots)) data.getStatus().setBackWeapons(backSlots);
+
+				// How many leading slots are blades-in-hand. renderSword reads this to choose
+				// between an empty sheath and a whole sword; asking isHolding(item) instead made
+				// both hands' copies look held.
+				int heldCount = Math.min(heldWeapons.size(), backSlots.size());
+				data.getStatus().setBackWeapons(backSlots);
+				data.getStatus().setBackWeaponHeldCount(heldCount);
 
 				ItemStack scouterStack = CuriosUtil.getFirstStackForItem(serverPlayer, "head_tech", "scouter");
 				if (!scouterStack.isEmpty()) {

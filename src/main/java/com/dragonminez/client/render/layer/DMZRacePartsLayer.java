@@ -778,25 +778,24 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 			String backWeapon = backSlots.get(slot);
 			if (backWeapon == null || backWeapon.isEmpty()) continue;
 
-			// Only slot 0 can be the copy whose blade is in the hand, because TickHandler always
-			// leads with the held weapon. Testing the item alone was wrong: holding one z_sword
-			// while carrying a second made *both* look held, so neither rendered at all.
-			boolean slot0 = slot == 0;
+			// Which slots are blades currently in a hand. Computed server-side and synced with the
+			// slot list, so it is right when BOTH hands hold a weapon - which is the case
+			// isHolding(item) got wrong: a sword in the off hand looked held whenever the main hand
+			// held a different one, and two copies of one item both looked held.
+			boolean heldCopy = slot < stats.getStatus().getBackWeaponHeldCount();
 
 			poseStack.pushPose();
 			if (slot > 0) mirrorToOtherSide(poseStack, playerBodyBone);
 
-			// backWeapon only names the weapon the player owns. Whether it is in hand right now
-			// is read straight off the entity, which costs no server round trip, so the sheath
-			// never blinks out while a stale value catches up. Held items are synced for every
-			// player, so this is correct for other players too.
+			// Which slot holds which weapon is synced in the same Status the sheath reads from, so
+			// there is no round trip and a stale value cannot blink the sheath away.
 			if (backWeapon.equals(MainItems.POWER_POLE.get().getDescriptionId())) {
 				renderPowerPoleOnBack(poseStack, animatable, playerBodyBone, bufferSource, partialTick, packedLight,
-						slot0 && isHolding(animatable, MainItems.POWER_POLE.get()));
+						heldCopy);
 			} else if (backWeapon.equals(MainItems.Z_SWORD.get().getDescriptionId())) {
 				// The Z Sword model carries no sheath bone, so the held copy leaves the back -
 				// a second, stowed one still draws.
-				if (!(slot0 && isHolding(animatable, MainItems.Z_SWORD.get()))) {
+				if (!heldCopy) {
 					BakedGeoModel zModel = getGeoModel().getBakedModel(Z_SWORD_MODEL);
 					if (zModel != null) {
 						RenderType type = RenderType.entityCutoutNoCull(Z_SWORD_TEXTURE);
@@ -805,7 +804,7 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 				}
 			} else if (backWeapon.equals(MainItems.BRAVE_SWORD.get().getDescriptionId())) {
 				renderBraveSwordOnBack(poseStack, animatable, playerBodyBone, bufferSource, partialTick, packedLight,
-						slot0 && isHolding(animatable, MainItems.BRAVE_SWORD.get()));
+						heldCopy);
 			}
 
 			poseStack.popPose();
@@ -836,10 +835,6 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 		poseStack.translate(pivotX, pivotY, pivotZ);
 		poseStack.scale(-1.0F, 1.0F, 1.0F);
 		poseStack.translate(-pivotX, -pivotY, -pivotZ);
-	}
-
-	private static boolean isHolding(AbstractClientPlayer player, Item item) {
-		return player.getMainHandItem().is(item) || player.getOffhandItem().is(item);
 	}
 
 	/**
