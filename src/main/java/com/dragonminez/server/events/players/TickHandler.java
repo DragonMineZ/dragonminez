@@ -378,13 +378,30 @@ public class TickHandler {
 			else unlitFlySprintAura.remove(playerId);
 
 			if (tickCounter % 5 == 0) {
-				boolean hasYajirobe = serverPlayer.getInventory().hasAnyOf(Set.of(MainItems.KATANA_YAJIROBE.get()));
 				boolean holdingYajirobe = serverPlayer.getMainHandItem().getItem() == MainItems.KATANA_YAJIROBE.get() || serverPlayer.getOffhandItem().getItem() == MainItems.KATANA_YAJIROBE.get();
-				boolean renderKatanaTarget = hasYajirobe && !holdingYajirobe;
+
+				// Two hip slots, so count the stowed katanas rather than asking whether any exist -
+				// the old boolean could only ever express one, so a second katana simply vanished.
+				// Held copies are skipped: the one in your hand is drawn unsheathed and must not
+				// appear on the hip as well. Off-hand is the last slot of the inventory container.
+				// Held copies are skipped by identity: Player.getMainHandItem() and getOffhandItem()
+				// hand back the inventory's own stack object, so the held copy is excluded without
+				// needing the slot index (getSelected() returns an ItemStack, not an int).
+				ItemStack heldMain = serverPlayer.getMainHandItem();
+				ItemStack heldOff = serverPlayer.getOffhandItem();
+				int katanaCount = 0;
+				int containerSize = serverPlayer.getInventory().getContainerSize();
+				for (int i = 0; i < containerSize && katanaCount < 2; i++) {
+					ItemStack stack = serverPlayer.getInventory().getItem(i);
+					if (stack.isEmpty() || stack.getItem() != MainItems.KATANA_YAJIROBE.get()) continue;
+					if (stack == heldMain || stack == heldOff) continue;
+					katanaCount++;
+				}
+				boolean renderKatanaTarget = katanaCount > 0;
 
 				boolean playedSound = false;
 
-				if (data.getStatus().isRenderKatana() != renderKatanaTarget) {
+				if (data.getStatus().getKatanaCount() > 0 != renderKatanaTarget) {
 					if (renderKatanaTarget) {
 						serverPlayer.level().playSound(null, serverPlayer.blockPosition(), MainSounds.SWORD_IN.get(), SoundSource.PLAYERS, 1.0F, 1.0F);
 						playedSound = true;
@@ -392,11 +409,14 @@ public class TickHandler {
 						serverPlayer.level().playSound(null, serverPlayer.blockPosition(), MainSounds.SWORD_OUT.get(), SoundSource.PLAYERS, 1.0F, 1.0F);
 						playedSound = true;
 					}
-					data.getStatus().setRenderKatana(renderKatanaTarget);
 				}
+				// Set unconditionally: going from one katana to two changes no boolean and so would
+				// never have reached the client, leaving the right hip empty.
+				if (data.getStatus().getKatanaCount() != katanaCount) data.getStatus().setKatanaCount(katanaCount);
 
 				ItemStack heldWeapon = ItemStack.EMPTY;
 				ItemStack stowedWeapon = ItemStack.EMPTY;
+				List<ItemStack> stowedWeapons = new ArrayList<>(2);
 				for (int i = 0; i < serverPlayer.getInventory().getContainerSize(); i++) {
 					ItemStack stack = serverPlayer.getInventory().getItem(i);
 					if (stack.isEmpty()) continue;
@@ -406,8 +426,9 @@ public class TickHandler {
 						boolean isHeld = serverPlayer.getMainHandItem().getItem() == item || serverPlayer.getOffhandItem().getItem() == item;
 						if (isHeld) {
 							if (heldWeapon == ItemStack.EMPTY) heldWeapon = item.getDefaultInstance();
-						} else if (stowedWeapon == ItemStack.EMPTY) {
-							stowedWeapon = item.getDefaultInstance();
+						} else {
+							if (stowedWeapon == ItemStack.EMPTY) stowedWeapon = item.getDefaultInstance();
+							stowedWeapons.add(item.getDefaultInstance());
 						}
 					}
 				}
@@ -444,7 +465,19 @@ public class TickHandler {
 				}
 
 				if (weaponDrawn != wasDrawn) serverPlayer.getPersistentData().putBoolean("dmz_weapon_drawn", weaponDrawn);
-				if (!currentBackWeapon.equals(newBackWeapon)) data.getStatus().setBackWeapon(newBackWeapon);
+
+				// Up to two slots. Slot one is the primary chosen above, which keeps the sheath
+				// precedence and the sheathing sounds exactly as they were; slot two is any other
+				// stowed back weapon, so z_sword / power_pole / brave_sword no longer fight over
+				// a single slot and only ever one of them shows.
+				List<String> backSlots = new ArrayList<>(2);
+				if (backItem != ItemStack.EMPTY) backSlots.add(backItem.getDescriptionId());
+				for (ItemStack extra : stowedWeapons) {
+					if (backSlots.size() >= 2) break;
+					String id = extra.getDescriptionId();
+					if (!backSlots.contains(id)) backSlots.add(id);
+				}
+				if (!data.getStatus().getBackWeapons().equals(backSlots)) data.getStatus().setBackWeapons(backSlots);
 
 				ItemStack scouterStack = CuriosUtil.getFirstStackForItem(serverPlayer, "head_tech", "scouter");
 				if (!scouterStack.isEmpty()) {

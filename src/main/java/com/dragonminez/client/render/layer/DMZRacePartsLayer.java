@@ -78,6 +78,8 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 	private static  float BRAVE_BACK_ROT_Y = 0.0F;
 	private static  float BRAVE_BACK_ROT_Z = 135.0f;
 	private static  float BRAVE_BACK_SCALE = 0.9F;
+	/** Lateral gap between the two back-weapon slots, in geo units (16 = one block). */
+	private static  float BACK_WEAPON_SLOT2_OFFSET = 4.0F;
 	private static final ResourceLocation POWER_POLE_TEXTURE = ResourceLocation.fromNamespaceAndPath(Reference.MOD_ID, "textures/item/weapons/power_pole.png");
 
 	private static final ResourceLocation WEIGHTED_ITEMS_MODEL = ResourceLocation.fromNamespaceAndPath(Reference.MOD_ID, "geo/entity/races/weighted_items.geo.json");
@@ -123,11 +125,16 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 			var stats = StatsProvider.get(StatsCapability.INSTANCE, animatable).orElse(new StatsData(animatable));
 			if ("body".equals(anchor) && !animatable.isSpectator() && stats.getStatus().isHasCreatedCharacter()) {
 				boolean isOozaru = stats.getCharacter().getActiveForm() != null && stats.getCharacter().getActiveForm().contains("ozaru");
-				if (!isOozaru && stats.getStatus().isRenderKatana()) {
+				if (!isOozaru && stats.getStatus().getKatanaCount() > 0) {
 					BakedGeoModel yajirobeModel = getGeoModel().getBakedModel(YAJIROBE_SWORD_MODEL);
 					if (yajirobeModel != null) {
 						RenderType type = RenderType.entityCutoutNoCull(YAJIROBE_SWORD_TEXTURE);
-						renderWeaponFromBodyAnchor(yajirobeModel, "katana", playerBone, poseStack, bufferSource, animatable, type, partialTick, packedLight, 1.0f);
+						for (int slot = 0; slot < Math.min(stats.getStatus().getKatanaCount(), 2); slot++) {
+							poseStack.pushPose();
+							if (slot > 0) mirrorToOtherSide(poseStack, playerBone);
+							renderWeaponFromBodyAnchor(yajirobeModel, "katana", playerBone, poseStack, bufferSource, animatable, type, partialTick, packedLight, 1.0f);
+							poseStack.popPose();
+						}
 					}
 				}
 			}
@@ -741,36 +748,76 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 		if (!stats.getStatus().isHasCreatedCharacter()) return;
 		if (stats.getCharacter().getActiveFormData() != null && stats.getCharacter().getActiveForm().contains("ozaru")) return;
 
-		if (stats.getStatus().isRenderKatana()) {
+		// Two hip slots: slot zero is the left hip, unchanged from the single-katana behaviour, and
+		// slot one is mirrored onto the right hip so a second katana is visible instead of dropped.
+		int katanaSlots = Math.min(stats.getStatus().getKatanaCount(), 2);
+		if (katanaSlots > 0) {
 			BakedGeoModel yajirobeModel = getGeoModel().getBakedModel(YAJIROBE_SWORD_MODEL);
 			if (yajirobeModel != null) {
 				RenderType type = RenderType.entityCutoutNoCull(YAJIROBE_SWORD_TEXTURE);
-				renderWeaponFromBodyAnchor(yajirobeModel, "katana", playerBodyBone, poseStack, bufferSource, animatable, type, partialTick, packedLight, 1.0f);
-			}
-		}
-
-		String backWeapon = stats.getStatus().getBackWeapon();
-
-		if (backWeapon == null || backWeapon.isEmpty()) return;
-
-		// backWeapon only names the weapon the player owns. Whether it is in hand right now
-		// is read straight off the entity, which costs no server round trip, so the sheath
-		// never blinks out while a stale value catches up. Held items are synced for every
-		// player, so this is correct for other players too.
-		if (backWeapon.equals(MainItems.POWER_POLE.get().getDescriptionId())) {
-			renderPowerPoleOnBack(poseStack, animatable, playerBodyBone, bufferSource, partialTick, packedLight, isHolding(animatable, MainItems.POWER_POLE.get()));
-		} else if (backWeapon.equals(MainItems.Z_SWORD.get().getDescriptionId())) {
-			// The Z Sword model carries no sheath bone, so it just leaves the back when drawn.
-			if (!isHolding(animatable, MainItems.Z_SWORD.get())) {
-				BakedGeoModel zModel = getGeoModel().getBakedModel(Z_SWORD_MODEL);
-				if (zModel != null) {
-					RenderType type = RenderType.entityCutoutNoCull(Z_SWORD_TEXTURE);
-					renderWeaponFromBodyAnchor(zModel, "espada", playerBodyBone, poseStack, bufferSource, animatable, type, partialTick, packedLight, 1.0f);
+				for (int slot = 0; slot < katanaSlots; slot++) {
+					poseStack.pushPose();
+					if (slot > 0) mirrorToOtherSide(poseStack, playerBodyBone);
+					renderWeaponFromBodyAnchor(yajirobeModel, "katana", playerBodyBone, poseStack, bufferSource, animatable, type, partialTick, packedLight, 1.0f);
+					poseStack.popPose();
 				}
 			}
-		} else if (backWeapon.equals(MainItems.BRAVE_SWORD.get().getDescriptionId())) {
-			renderBraveSwordOnBack(poseStack, animatable, playerBodyBone, bufferSource, partialTick, packedLight, isHolding(animatable, MainItems.BRAVE_SWORD.get()));
 		}
+
+		List<String> backSlots = stats.getStatus().getBackWeapons();
+		for (int slot = 0; slot < backSlots.size(); slot++) {
+			String backWeapon = backSlots.get(slot);
+			if (backWeapon == null || backWeapon.isEmpty()) continue;
+
+			poseStack.pushPose();
+			if (slot > 0) mirrorToOtherSide(poseStack, playerBodyBone);
+
+			// backWeapon only names the weapon the player owns. Whether it is in hand right now
+			// is read straight off the entity, which costs no server round trip, so the sheath
+			// never blinks out while a stale value catches up. Held items are synced for every
+			// player, so this is correct for other players too.
+			if (backWeapon.equals(MainItems.POWER_POLE.get().getDescriptionId())) {
+				renderPowerPoleOnBack(poseStack, animatable, playerBodyBone, bufferSource, partialTick, packedLight, isHolding(animatable, MainItems.POWER_POLE.get()));
+			} else if (backWeapon.equals(MainItems.Z_SWORD.get().getDescriptionId())) {
+				// The Z Sword model carries no sheath bone, so it just leaves the back when drawn.
+				if (!isHolding(animatable, MainItems.Z_SWORD.get())) {
+					BakedGeoModel zModel = getGeoModel().getBakedModel(Z_SWORD_MODEL);
+					if (zModel != null) {
+						RenderType type = RenderType.entityCutoutNoCull(Z_SWORD_TEXTURE);
+						renderWeaponFromBodyAnchor(zModel, "espada", playerBodyBone, poseStack, bufferSource, animatable, type, partialTick, packedLight, 1.0f);
+					}
+				}
+			} else if (backWeapon.equals(MainItems.BRAVE_SWORD.get().getDescriptionId())) {
+				renderBraveSwordOnBack(poseStack, animatable, playerBodyBone, bufferSource, partialTick, packedLight, isHolding(animatable, MainItems.BRAVE_SWORD.get()));
+			}
+
+			poseStack.popPose();
+		}
+	}
+
+	/**
+	 * Moves the second back-weapon slot to the other side of the back and mirrors it, so two stowed
+	 * weapons read as a symmetric pair instead of stacking in the same place.
+	 *
+	 * <p>Follows the shape EED gives its two-entry weapon groups - its {@code tacz_guns} pair sits at
+	 * {@code posX +18 / -18} with the second entry flipped. The mirror is about the <em>body bone's
+	 * own pivot</em> rather than the current pose origin, otherwise the flip lands wherever the pose
+	 * happens to be and the weapon jumps away from the back.
+	 *
+	 * <p>Two things to tune by eye, and nothing else in the slot change depends on them:
+	 * {@link #BACK_WEAPON_SLOT2_OFFSET} sets how far apart the pair sits, and dropping the
+	 * {@code scale(-1, 1, 1)} would un-mirror it. Left/right mirroring is safe here because every
+	 * back-weapon model is drawn with {@code entityCutoutNoCull}, so the flipped winding is never
+	 * culled.
+	 */
+	private static void mirrorToOtherSide(PoseStack poseStack, GeoBone playerBodyBone) {
+		float pivotX = playerBodyBone.getPivotX();
+		float pivotY = playerBodyBone.getPivotY();
+		float pivotZ = playerBodyBone.getPivotZ();
+
+		poseStack.translate(pivotX + BACK_WEAPON_SLOT2_OFFSET, pivotY, pivotZ);
+		poseStack.scale(-1.0F, 1.0F, 1.0F);
+		poseStack.translate(-pivotX, -pivotY, -pivotZ);
 	}
 
 	private static boolean isHolding(AbstractClientPlayer player, Item item) {

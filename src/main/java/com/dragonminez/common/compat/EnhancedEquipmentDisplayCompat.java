@@ -3,6 +3,10 @@ package com.dragonminez.common.compat;
 import com.dragonminez.Env;
 import com.dragonminez.LogUtil;
 import com.dragonminez.common.init.MainItems;
+import com.dragonminez.common.stats.StatsCapability;
+import com.dragonminez.common.stats.StatsData;
+import com.dragonminez.common.stats.StatsProvider;
+import com.dragonminez.common.stats.character.Status;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.registries.RegistryObject;
@@ -13,7 +17,9 @@ import net.minecraft.world.item.SwordItem;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Enhanced Equipment Display interop seam (compatibility with {@code enhancedequipmentdisplay}).
@@ -74,6 +80,9 @@ public final class EnhancedEquipmentDisplayCompat {
 	private static Field blacklistField;
 	private static String[] bodyWeaponIds;
 	private static boolean announcedBlacklist;
+	/** Which of {@link #bodyWeaponIds()} we put in the blacklist, so we only ever remove ours. */
+	private static final Set<String> addedByUs = new HashSet<>();
+	private static String katanaId;
 
 	private EnhancedEquipmentDisplayCompat() {}
 
@@ -114,19 +123,29 @@ public final class EnhancedEquipmentDisplayCompat {
 			if (!(raw instanceof List)) return;
 
 			List<String> blacklist = (List<String>) raw;
-			boolean added = false;
+			List<String> rendered = renderedBodyWeapons(player);
+			boolean mutated = false;
+
 			for (String id : bodyWeaponIds()) {
-				if (!blacklist.contains(id)) {
+				boolean ours = rendered.contains(id);
+				boolean hidden = blacklist.contains(id);
+				if (ours && !hidden) {
 					blacklist.add(id);
-					added = true;
+					addedByUs.add(id);
+					mutated = true;
+				} else if (!ours && hidden && addedByUs.remove(id)) {
+					// Only ever drop ids we put there; an entry the player set stays theirs.
+					blacklist.remove(id);
+					mutated = true;
 				}
 			}
-			if (added && markDirtyMethod != null) markDirtyMethod.invoke(null);
 
-			if (added && !announcedBlacklist) {
+			if (mutated && markDirtyMethod != null) markDirtyMethod.invoke(null);
+
+			if (mutated && !rendered.isEmpty() && !announcedBlacklist) {
 				announcedBlacklist = true;
-				LogUtil.info(Env.CLIENT, "Blacklisted DragonMineZ's back weapons in Enhanced Equipment Display: {}",
-						String.join(", ", bodyWeaponIds()));
+				LogUtil.info(Env.CLIENT, "Enhanced Equipment Display is off the slots DragonMineZ draws: {}",
+						String.join(", ", rendered));
 			}
 		} catch (Throwable failure) {
 			// Degrade to the duplicate render rather than to an exception every frame.
@@ -134,6 +153,34 @@ public final class EnhancedEquipmentDisplayCompat {
 			LogUtil.warn(Env.CLIENT, "Could not blacklist DragonMineZ weapons in Enhanced Equipment Display: {}",
 					failure.toString());
 		}
+	}
+
+	/**
+	 * The ids DragonMineZ is drawing on this player's body at this moment.
+	 *
+	 * <p>This is the whole point of the reconciliation above: the block is scoped to overlapping
+	 * slots rather than to the items. If nothing is drawn on the hip, the hip is free and EED may
+	 * show the katana there; the moment DragonMineZ draws it, EED is told to stand aside.
+	 */
+	private static List<String> renderedBodyWeapons(LivingEntity player) {
+		List<String> rendered = new ArrayList<>(4);
+
+		StatsData data = StatsProvider.get(StatsCapability.INSTANCE, player).orElse(null);
+		if (data == null || data.getStatus() == null) return rendered;
+
+		Status status = data.getStatus();
+		if (status.getKatanaCount() > 0 && katanaId() != null) rendered.add(katanaId());
+		rendered.addAll(status.getBackWeapons());
+		return rendered;
+	}
+
+	/** The Yajirobe katana's registry id, resolved once. */
+	private static String katanaId() {
+		if (katanaId == null && MainItems.KATANA_YAJIROBE.isPresent()) {
+			var key = ForgeRegistries.ITEMS.getKey(MainItems.KATANA_YAJIROBE.get());
+			if (key != null) katanaId = key.toString();
+		}
+		return katanaId;
 	}
 
 	/**
