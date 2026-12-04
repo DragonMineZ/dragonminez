@@ -771,8 +771,8 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 			// so a second one on screen came from Enhanced Equipment Display's item-renderer path
 			// (which is also why it would have no sheath).
 			loggedBackSlots = true;
-			LogUtil.info(Env.CLIENT, "renderSword drawing {} slot(s) {} on bone '{}'",
-					backSlots.size(), backSlots, playerBodyBone.getName());
+			LogUtil.info(Env.CLIENT, "renderSword drawing {} slot(s), {} of them blades in hand, {} on bone '{}'",
+					backSlots.size(), stats.getStatus().getBackWeaponHeldCount(), backSlots, playerBodyBone.getName());
 		}
 		for (int slot = 0; slot < backSlots.size(); slot++) {
 			String backWeapon = backSlots.get(slot);
