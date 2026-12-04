@@ -53,12 +53,15 @@ import java.util.Map;
  *
  * <h2>Signs</h2>
  *
- * <p>{@link com.dragonminez.client.render.VanillaModelSync} is this codebase's authority on how geo
- * rotation relates to vanilla: it writes {@code part.xRot = -(parent + bone.xRot)},
- * {@code part.yRot = -(parent + bone.yRot)}, {@code part.zRot = +(parent + bone.zRot)}. Inverting
- * that per bone gives geo {@code = (-x, -y, +z)} for a vanilla-channel rotation of {@code (x, y, z)}.
- * Each channel is parent-relative on both sides, so the mapping is applied per bone with no parent
- * subtraction.
+ * <p>Channels are written onto our bones unchanged. An earlier revision inverted X and Y on the
+ * strength of {@link VanillaModelSync} plus the forwarder's {@code scale(-1, -1, 1)}, reasoning
+ * that geo differs from vanilla by a 180 degree Z rotation - and a live client showed the pose
+ * coming back <b>mirrored, with limbs swinging the wrong way</b>. That reading was wrong:
+ * {@code VanillaModelSync} converts DragonMineZ's own geo animation <em>out</em> to vanilla so
+ * forwarded layers line up, which is not the inverse needed to bring playerAnimator's channels
+ * <em>in</em>. The observed result is the authority here.
+ *
+ * <p>{@link #toChannelFrame} is the single place that decides this, deliberately kept trivial.
  */
 public final class PlayerAnimatorPoseBridge {
 	public static final String MOD_ID = "playeranimator";
@@ -223,14 +226,27 @@ public final class PlayerAnimatorPoseBridge {
 		}
 	}
 
+	/**
+	 * Reads one channel from the applier and puts it in our model's frame.
+	 *
+	 * <p>Unchanged by default - the channels are already expressed against the model playerAnimator
+	 * would have posed, which is the same one we draw. Kept as its own step because it is the only
+	 * thing separating "pose runs backwards" from "pose is right", and getting it wrong is not
+	 * something static analysis can catch.
+	 *
+	 * @return a fresh {@code {x, y, z}}
+	 */
+	private static float[] toChannelFrame(float x, float y, float z) {
+		return new float[]{x, y, z};
+	}
+
 	private static float[] transform(Object applier, String channel, Object type) throws Throwable {
 		Object vector = getTransformMethod.invoke(applier, channel, type, zeroVector);
-		if (vector == null) return new float[]{0.0f, 0.0f, 0.0f};
-		return new float[]{
+		if (vector == null) return toChannelFrame(0.0f, 0.0f, 0.0f);
+		return toChannelFrame(
 				((Number) getXMethod.invoke(vector)).floatValue(),
 				((Number) getYMethod.invoke(vector)).floatValue(),
-				((Number) getZMethod.invoke(vector)).floatValue()
-		};
+				((Number) getZMethod.invoke(vector)).floatValue());
 	}
 
 	/**
