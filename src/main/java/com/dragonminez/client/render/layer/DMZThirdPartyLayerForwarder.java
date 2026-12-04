@@ -2,6 +2,7 @@ package com.dragonminez.client.render.layer;
 
 import com.dragonminez.client.render.DMZRendererCache;
 import com.dragonminez.client.render.VanillaModelSync;
+import com.dragonminez.common.compat.EnhancedEquipmentDisplayCompat;
 import com.dragonminez.common.stats.StatsCapability;
 import com.dragonminez.common.stats.StatsData;
 import com.dragonminez.common.stats.StatsProvider;
@@ -87,6 +88,11 @@ public class DMZThirdPartyLayerForwarder<T extends AbstractClientPlayer & GeoAni
 
 		poseStack.scale(-1.0F, -1.0F, 1.0F);
 		poseStack.translate(0.0F, -1.501F, 0.0F);
+
+		// Must run before the loop below: Enhanced Equipment Display's VisualEquipmentLayer is one
+		// of the layers we forward, it caches its placement list, and it consults its blacklist
+		// before groupFor - so the ids have to be in place before that layer first computes.
+		EnhancedEquipmentDisplayCompat.hideOurBodyWeapons(animatable);
 
 		for (RenderLayer layer : layers) {
 			Class<?> layerClass = layer.getClass();

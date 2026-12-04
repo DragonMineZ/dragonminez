@@ -2,39 +2,78 @@ package com.dragonminez.common.compat;
 
 import com.dragonminez.Env;
 import com.dragonminez.LogUtil;
+import com.dragonminez.common.init.MainItems;
+import net.minecraftforge.fml.ModList;
+import net.minecraftforge.registries.ForgeRegistries;
+import net.minecraftforge.registries.RegistryObject;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.fml.ModList;
+import net.minecraft.world.item.SwordItem;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Enhanced Equipment Display interop seam (compatibility with {@code enhancedequipmentdisplay}).
  *
- * <p>EED draws the weapons, tools and shields a player carries from its own placement engine, and
- * it forwards that layer onto DragonMineZ's geo model like any other third-party layer. DragonMineZ
- * draws the same weapons itself in {@code DMZRacePartsLayer}, so without a yield the sword on your
- * back appears twice.
+ * <p>EED draws the weapons, tools and shields a player carries on their body from its own placement
+ * engine, and it forwards that layer onto DragonMineZ's geo model like any other third-party layer.
+ * DragonMineZ draws the same weapons itself, so anything left to both appears twice.
  *
- * <p>EED's {@code enhancedequipmentdisplay:hidden} item tag cannot express this from our side:
- * {@code VisualConfig.groupFor} resolves integration categories (Tacz, Better Combat, Epic Fight
+ * <h2>Why we blacklist rather than hand body display over</h2>
+ *
+ * <p>Handing it over was the first attempt and it loses a feature: {@code BraveSwordRenderer} and
+ * {@code PowerPoleRenderer} hide the {@code cubretodo} sheath/holster bone every time the *item* is
+ * drawn, so an EED body render of those two shows a bare blade and a bare pole with no scabbard,
+ * and drops the empty-sheath-while-drawn state that {@code DMZRacePartsLayer} exists to draw. The
+ * Power Pole can additionally telescope because it reads the static
+ * {@code DMZPlayerItemInHandLayer.renderingAttackProgress} left behind by the last hand render. So
+ * DragonMineZ keeps these four and EED stands down for them.
+ *
+ * <h2>Why the {@code enhancedequipmentdisplay:hidden} tag cannot express this</h2>
+ *
+ * <p>{@code VisualConfig.groupFor} resolves integration categories (Tacz, Better Combat, Epic Fight
  * and Native) <em>before</em> it calls {@code ItemClassifier.classify}, and {@code classify} is the
  * only place that tag is read. EED's native categories bind {@code sword} to {@code SwordItem.class}
  * via {@code NativeCategories.KINDS}, which every DragonMineZ weapon extends, so a
  * {@code kind:sword} integration group always matches first and the tag is never reached.
  *
- * <p>Yielding instead means EED owns body display whenever it is present, which keeps each weapon
- * on screen exactly once. Note this covers the normal render path only: EED skips rendering the
- * local player in first person unless its own {@code renderSelfInFirstPerson} profile flag is set,
- * so DragonMineZ keeps drawing the sheathed katana there.
+ * <p>The blacklist, by contrast, is consulted by {@code PlacementEngine} <em>before</em> it ever
+ * calls {@code groupFor}, so it beats that ordering. It is a public field on EED's config rather
+ * than something a datapack can set, hence the reflective access below - matching how
+ * {@link BetterCombatCompat} treats Better Combat's registry. Nothing here is a compile dependency,
+ * and every path degrades to DragonMineZ's behaviour without EED.
  */
 public final class EnhancedEquipmentDisplayCompat {
 	public static final String MOD_ID = "enhancedequipmentdisplay";
-	private static final String OFF_HAND_SHIELD = "com.alfr3xd.enhancedequipmentdisplay.client.render.OffHandShield";
+
+	private static final String REMOTE_VISUAL_CONFIGS =
+			"com.alfr3xd.enhancedequipmentdisplay.client.RemoteVisualConfigs";
+	private static final String VISUAL_CONFIG =
+			"com.alfr3xd.enhancedequipmentdisplay.client.config.VisualConfig";
+	private static final String OFF_HAND_SHIELD =
+			"com.alfr3xd.enhancedequipmentdisplay.client.render.OffHandShield";
+
+	/**
+	 * The DragonMineZ weapons whose back render is stateful - sheathed on the back, unsheathed in
+	 * hand - and so cannot be reproduced by EED drawing the plain item.
+	 */
+	private static final List<RegistryObject<SwordItem>> SELF_RENDERED_BODY_WEAPONS = List.of(
+			MainItems.KATANA_YAJIROBE, MainItems.Z_SWORD, MainItems.BRAVE_SWORD, MainItems.POWER_POLE);
 
 	private static Boolean loaded;
+
 	private static boolean shieldHelperResolved;
 	private static Method ridesOnBackMethod;
+
+	private static boolean bodyApiResolved;
+	private static Method forEntityMethod;
+	private static Method markDirtyMethod;
+	private static Field blacklistField;
+	private static String[] bodyWeaponIds;
+	private static boolean announcedBlacklist;
 
 	private EnhancedEquipmentDisplayCompat() {}
 
@@ -42,10 +81,59 @@ public final class EnhancedEquipmentDisplayCompat {
 		if (loaded == null) {
 			loaded = ModList.get().isLoaded(MOD_ID);
 			if (loaded) {
-				LogUtil.info(Env.CLIENT, "Enhanced Equipment Display found: yielding body weapon renders to it");
+				LogUtil.info(Env.CLIENT,
+						"Enhanced Equipment Display found: taking DragonMineZ's sheathed weapons out of its body display");
 			}
 		}
 		return loaded;
+	}
+
+	/**
+	 * Keeps DragonMineZ's own sheathed back weapons out of Enhanced Equipment Display's body
+	 * display, so each of them is drawn once - by us, with its scabbard.
+	 *
+	 * <p>Call this before third-party layers run, since EED caches its placement list and would
+	 * otherwise reuse one computed before the ids were added; {@code markDirty} bumps the revision
+	 * that cache is keyed on, but only fires when something was actually added.
+	 *
+	 * @param player the player being rendered, may be {@code null}
+	 */
+	@SuppressWarnings("unchecked")
+	public static void hideOurBodyWeapons(LivingEntity player) {
+		if (player == null || !isLoaded()) return;
+		if (!bodyApiResolved) resolveBodyApi();
+		if (forEntityMethod == null || blacklistField == null) return;
+
+		try {
+			// forEntity falls through to forPlayer for players, so this is the same instance
+			// PlacementEngine will look at, including the per-player config of remote players.
+			Object config = forEntityMethod.invoke(null, player);
+			if (config == null) return;
+
+			Object raw = blacklistField.get(config);
+			if (!(raw instanceof List)) return;
+
+			List<String> blacklist = (List<String>) raw;
+			boolean added = false;
+			for (String id : bodyWeaponIds()) {
+				if (!blacklist.contains(id)) {
+					blacklist.add(id);
+					added = true;
+				}
+			}
+			if (added && markDirtyMethod != null) markDirtyMethod.invoke(null);
+
+			if (added && !announcedBlacklist) {
+				announcedBlacklist = true;
+				LogUtil.info(Env.CLIENT, "Blacklisted DragonMineZ's back weapons in Enhanced Equipment Display: {}",
+						String.join(", ", bodyWeaponIds()));
+			}
+		} catch (Throwable failure) {
+			// Degrade to the duplicate render rather than to an exception every frame.
+			blacklistField = null;
+			LogUtil.warn(Env.CLIENT, "Could not blacklist DragonMineZ weapons in Enhanced Equipment Display: {}",
+					failure.toString());
+		}
 	}
 
 	/**
@@ -56,9 +144,8 @@ public final class EnhancedEquipmentDisplayCompat {
 	 * if EED has {@code shieldOnBack} turned off this returns {@code false} and the shield stays in
 	 * the hand exactly as it does without EED installed.
 	 *
-	 * <p>Read reflectively, matching how {@link BetterCombatCompat} treats Better Combat's registry,
-	 * so no compile dependency is added. Anything unexpected degrades to {@code false}, which is
-	 * DragonMineZ's behaviour when EED is absent.
+	 * <p>Read reflectively so no compile dependency is added. Anything unexpected degrades to
+	 * {@code false}, which is DragonMineZ's behaviour when EED is absent.
 	 *
 	 * @param entity the player holding the item, may be {@code null}
 	 * @param stack  the off-hand stack, may be {@code null} or empty
@@ -84,5 +171,51 @@ public final class EnhancedEquipmentDisplayCompat {
 		} catch (Throwable failure) {
 			return false;
 		}
+	}
+
+	/**
+	 * Resolves EED's config accessors once. Method lookup is by name rather than by descriptor so
+	 * nothing here depends on Minecraft class names surviving the mapping shift, and
+	 * {@code blacklist} is resolved as a public field rather than by its generic type.
+	 */
+	private static void resolveBodyApi() {
+		bodyApiResolved = true;
+		try {
+			Class<?> remote = Class.forName(REMOTE_VISUAL_CONFIGS);
+			for (Method method : remote.getMethods()) {
+				if (method.getName().equals("forEntity") && method.getParameterCount() == 1) {
+					forEntityMethod = method;
+					break;
+				}
+			}
+
+			Class<?> visualConfig = Class.forName(VISUAL_CONFIG);
+			blacklistField = visualConfig.getField("blacklist");
+			for (Method method : visualConfig.getMethods()) {
+				if (method.getName().equals("markDirty") && method.getParameterCount() == 0) {
+					markDirtyMethod = method;
+					break;
+				}
+			}
+		} catch (Throwable failure) {
+			blacklistField = null;
+			LogUtil.warn(Env.CLIENT,
+					"Enhanced Equipment Display's config API was not found ({}); it will draw DragonMineZ's back weapons as well as DragonMineZ",
+					failure.toString());
+		}
+	}
+
+	/** The registry ids of {@link #SELF_RENDERED_BODY_WEAPONS}, resolved once against the item registry. */
+	private static String[] bodyWeaponIds() {
+		if (bodyWeaponIds != null) return bodyWeaponIds;
+
+		List<String> ids = new ArrayList<>(SELF_RENDERED_BODY_WEAPONS.size());
+		for (RegistryObject<SwordItem> item : SELF_RENDERED_BODY_WEAPONS) {
+			if (!item.isPresent()) continue;
+			var key = ForgeRegistries.ITEMS.getKey(item.get());
+			if (key != null) ids.add(key.toString());
+		}
+		bodyWeaponIds = ids.toArray(new String[0]);
+		return bodyWeaponIds;
 	}
 }
