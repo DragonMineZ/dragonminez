@@ -414,38 +414,33 @@ public class TickHandler {
 				// never have reached the client, leaving the right hip empty.
 				if (data.getStatus().getKatanaCount() != katanaCount) data.getStatus().setKatanaCount(katanaCount);
 
+				// Held is decided by inventory slot, not by item. Comparing items made a second,
+				// stowed copy of the weapon in your hand also count as held, so it never reached the
+				// back - which is exactly what stopped two swords of the same id both being shown.
+				// Inventory.selected is the hotbar slot; off-hand is the last slot of the container.
+				int selectedSlot = serverPlayer.getInventory().selected;
+				int offHandSlot = serverPlayer.getInventory().getContainerSize() - 1;
+
 				ItemStack heldWeapon = ItemStack.EMPTY;
-				ItemStack stowedWeapon = ItemStack.EMPTY;
 				List<ItemStack> stowedWeapons = new ArrayList<>(2);
 				for (int i = 0; i < serverPlayer.getInventory().getContainerSize(); i++) {
 					ItemStack stack = serverPlayer.getInventory().getItem(i);
 					if (stack.isEmpty()) continue;
 					Item item = stack.getItem();
+					if (item != MainItems.Z_SWORD.get() && item != MainItems.BRAVE_SWORD.get()
+							&& item != MainItems.POWER_POLE.get()) continue;
 
-					if (item == MainItems.Z_SWORD.get() || item == MainItems.BRAVE_SWORD.get() || item == MainItems.POWER_POLE.get()) {
-						boolean isHeld = serverPlayer.getMainHandItem().getItem() == item || serverPlayer.getOffhandItem().getItem() == item;
-						if (isHeld) {
-							if (heldWeapon == ItemStack.EMPTY) heldWeapon = item.getDefaultInstance();
-						} else {
-							if (stowedWeapon == ItemStack.EMPTY) stowedWeapon = item.getDefaultInstance();
-							stowedWeapons.add(item.getDefaultInstance());
-						}
+					if (i == selectedSlot || i == offHandSlot) {
+						if (heldWeapon == ItemStack.EMPTY) heldWeapon = item.getDefaultInstance();
+					} else {
+						stowedWeapons.add(stack);
 					}
 				}
 
-				// A held weapon takes the slot, because its sheath is the one that should stay
-				// on the back. The Z Sword is the exception: it has no sheath bone and renders
-				// nothing while held, so letting it claim the slot would blank the back and
-				// hide a weapon that is genuinely stowed there.
-				boolean heldHasSheath = heldWeapon != ItemStack.EMPTY && heldWeapon.getItem() != MainItems.Z_SWORD.get();
-				ItemStack backItem;
-				if (heldHasSheath) backItem = heldWeapon;
-				else if (stowedWeapon != ItemStack.EMPTY) backItem = stowedWeapon;
-				else backItem = heldWeapon;
-
 				boolean weaponDrawn = heldWeapon != ItemStack.EMPTY;
 
-				String newBackWeapon = backItem != ItemStack.EMPTY ? backItem.getDescriptionId() : "";
+				String newBackWeapon = !heldWeapon.isEmpty() ? heldWeapon.getDescriptionId()
+						: (stowedWeapons.isEmpty() ? "" : stowedWeapons.get(0).getDescriptionId());
 				String currentBackWeapon = data.getStatus().getBackWeapon();
 				// Edge detection only, never read by the client, so it stays out of StatsData and
 				// its save contract. Same idiom as dmz_ki_anim_active further up this method.
@@ -466,16 +461,16 @@ public class TickHandler {
 
 				if (weaponDrawn != wasDrawn) serverPlayer.getPersistentData().putBoolean("dmz_weapon_drawn", weaponDrawn);
 
-				// Up to two slots. Slot one is the primary chosen above, which keeps the sheath
-				// precedence and the sheathing sounds exactly as they were; slot two is any other
-				// stowed back weapon, so z_sword / power_pole / brave_sword no longer fight over
-				// a single slot and only ever one of them shows.
+				// Held copy leads, then the stowed ones, capped at two. Leading with the held copy is
+				// what lets the renderer ask "is slot 0 the weapon in my hand" to pick between an
+				// empty sheath and a full sword - a question that is meaningless if a stowed copy can
+				// come first. Deliberately NOT de-duplicated by id: two swords with the same id both
+				// have to show, which is the entire point of having a second slot.
 				List<String> backSlots = new ArrayList<>(2);
-				if (backItem != ItemStack.EMPTY) backSlots.add(backItem.getDescriptionId());
+				if (weaponDrawn) backSlots.add(heldWeapon.getDescriptionId());
 				for (ItemStack extra : stowedWeapons) {
 					if (backSlots.size() >= 2) break;
-					String id = extra.getDescriptionId();
-					if (!backSlots.contains(id)) backSlots.add(id);
+					backSlots.add(extra.getDescriptionId());
 				}
 				if (!data.getStatus().getBackWeapons().equals(backSlots)) data.getStatus().setBackWeapons(backSlots);
 

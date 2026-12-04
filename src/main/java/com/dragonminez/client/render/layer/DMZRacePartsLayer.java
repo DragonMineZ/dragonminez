@@ -780,6 +780,11 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 			String backWeapon = backSlots.get(slot);
 			if (backWeapon == null || backWeapon.isEmpty()) continue;
 
+			// Only slot 0 can be the copy whose blade is in the hand, because TickHandler always
+			// leads with the held weapon. Testing the item alone was wrong: holding one z_sword
+			// while carrying a second made *both* look held, so neither rendered at all.
+			boolean slot0 = slot == 0;
+
 			poseStack.pushPose();
 			if (slot > 0) mirrorToOtherSide(poseStack, playerBodyBone);
 
@@ -788,10 +793,12 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 			// never blinks out while a stale value catches up. Held items are synced for every
 			// player, so this is correct for other players too.
 			if (backWeapon.equals(MainItems.POWER_POLE.get().getDescriptionId())) {
-				renderPowerPoleOnBack(poseStack, animatable, playerBodyBone, bufferSource, partialTick, packedLight, isHolding(animatable, MainItems.POWER_POLE.get()));
+				renderPowerPoleOnBack(poseStack, animatable, playerBodyBone, bufferSource, partialTick, packedLight,
+						slot0 && isHolding(animatable, MainItems.POWER_POLE.get()));
 			} else if (backWeapon.equals(MainItems.Z_SWORD.get().getDescriptionId())) {
-				// The Z Sword model carries no sheath bone, so it just leaves the back when drawn.
-				if (!isHolding(animatable, MainItems.Z_SWORD.get())) {
+				// The Z Sword model carries no sheath bone, so the held copy leaves the back -
+				// a second, stowed one still draws.
+				if (!(slot0 && isHolding(animatable, MainItems.Z_SWORD.get()))) {
 					BakedGeoModel zModel = getGeoModel().getBakedModel(Z_SWORD_MODEL);
 					if (zModel != null) {
 						RenderType type = RenderType.entityCutoutNoCull(Z_SWORD_TEXTURE);
@@ -799,7 +806,8 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 					}
 				}
 			} else if (backWeapon.equals(MainItems.BRAVE_SWORD.get().getDescriptionId())) {
-				renderBraveSwordOnBack(poseStack, animatable, playerBodyBone, bufferSource, partialTick, packedLight, isHolding(animatable, MainItems.BRAVE_SWORD.get()));
+				renderBraveSwordOnBack(poseStack, animatable, playerBodyBone, bufferSource, partialTick, packedLight,
+						slot0 && isHolding(animatable, MainItems.BRAVE_SWORD.get()));
 			}
 
 			poseStack.popPose();
