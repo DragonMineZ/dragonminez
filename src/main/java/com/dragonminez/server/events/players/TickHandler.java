@@ -5,6 +5,7 @@ import com.dragonminez.Reference;
 import com.dragonminez.common.combat.SilentDamage;
 import com.dragonminez.common.combat.clash.StrikeClash;
 import com.dragonminez.common.combat.logic.player.MeleeWindupTracker;
+import com.dragonminez.common.combat.logic.player.PlayerAttackHelper;
 import com.dragonminez.common.combat.logic.weapon.WeaponRegistry;
 import com.dragonminez.common.combat.weapon.WeaponAttributes;
 import com.dragonminez.common.config.ConfigManager;
@@ -462,6 +463,15 @@ public class TickHandler {
 				int selectedSlot = serverPlayer.getInventory().selected;
 				int offHandSlot = serverPlayer.getInventory().getContainerSize() - 1;
 
+				// A two-handed weapon or tool takes both hands, so whatever sits in the off hand
+				// is not being wielded and must not claim a back slot. Everywhere else already
+				// draws it nowhere - DMZPlayerItemInHandLayer returns an empty stack for the
+				// off-hand bones while two-handing, and Enhanced Equipment Display hides its
+				// off-hand display for the same reason - but this capture still counted it as a
+				// blade in hand and painted it on the back while both hands were on the main
+				// weapon. The off-hand stack takes no slot at all: not held, not stowed.
+				boolean twoHandedWield = PlayerAttackHelper.isTwoHandedWielding(serverPlayer);
+
 				List<ItemStack> heldWeapons = new ArrayList<>(2);
 				List<ItemStack> stowedWeapons = new ArrayList<>(2);
 				for (int i = 0; i < serverPlayer.getInventory().getContainerSize(); i++) {
@@ -472,6 +482,7 @@ public class TickHandler {
 							&& item != MainItems.POWER_POLE.get()) continue;
 
 					if (i == selectedSlot || i == offHandSlot) {
+						if (twoHandedWield && i == offHandSlot) continue;
 						if (heldWeapons.size() < 2) heldWeapons.add(stack);
 					} else {
 						stowedWeapons.add(stack);
