@@ -111,7 +111,13 @@ public class TickHandler {
 	private static final Map<UUID, Integer> otherworldTpGraceByPlayer = new HashMap<>();
 
 	/**
-	 * How many back slots one weapon may occupy: two take two, one-handed take one.
+	 * How many weapons the back carries: two mirrored pairs, enough for two Brave Swords plus a
+	 * Z Sword plus a Power Pole all at once.
+	 */
+	private static final int MAX_BACK_SLOTS = 4;
+
+	/**
+	 * How many back slots one weapon's copies may fill: two-handed fill one, one-handed fill two.
 	 *
 	 * <p>Read straight from {@code weapon_attributes} rather than a hardcoded list, so it tracks
 	 * whatever the datapack says - currently {@code katana}, {@code staff} and {@code claymore}
@@ -131,13 +137,16 @@ public class TickHandler {
 	}
 
 	/**
-	 * Adds one back slot unless it would duplicate a weapon that only takes a single slot.
+	 * Adds one back slot unless the back is full or it would duplicate a weapon that only takes a
+	 * single slot.
 	 *
-	 * <p>One-handed weapons are deliberately still allowed twice - two Brave Swords on the back is
-	 * the point of the second slot - so the refusal is scoped to two-handed items only.
+	 * <p>The back holds {@link #MAX_BACK_SLOTS} at once - two Brave Swords, a Z Sword and a Power
+	 * Pole together - so the cap is on slots, while the duplicate refusal below is the per-weapon
+	 * rule: one-handed weapons are deliberately allowed twice (two Brave Swords on the back is the
+	 * point of the duplicate slot), two-handed never are.
 	 */
 	private static void addBackSlot(List<String> slots, ItemStack stack) {
-		if (slots.size() >= 2) return;
+		if (slots.size() >= MAX_BACK_SLOTS) return;
 		String id = stack.getDescriptionId();
 		if (slots.contains(id) && allowedSlots(stack) == 1) return;
 		slots.add(id);
@@ -527,11 +536,11 @@ public class TickHandler {
 
 				if (weaponDrawn != wasDrawn) serverPlayer.getPersistentData().putBoolean("dmz_weapon_drawn", weaponDrawn);
 
-				// Held copies lead, then the stowed ones, capped at two. Leading with the held copies
-				// is what lets the renderer tell a sheathed copy from a blade in the hand by slot
-				// index. Deliberately NOT de-duplicated by id: two swords with the same id both have
-				// to show, which is the entire point of having a second slot.
-				List<String> backSlots = new ArrayList<>(2);
+				// Held copies lead, then the stowed ones, capped at MAX_BACK_SLOTS. Leading with
+				// the held copies is what lets the renderer tell a sheathed copy from a blade in
+				// the hand by slot index. Deliberately NOT de-duplicated by id: two swords with the
+				// same id both have to show, which is the entire point of a duplicate slot.
+				List<String> backSlots = new ArrayList<>(MAX_BACK_SLOTS);
 				for (ItemStack held : heldWeapons) addBackSlot(backSlots, held);
 				for (ItemStack extra : stowedWeapons) addBackSlot(backSlots, extra);
 
