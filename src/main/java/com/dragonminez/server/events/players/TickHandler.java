@@ -5,6 +5,8 @@ import com.dragonminez.Reference;
 import com.dragonminez.common.combat.SilentDamage;
 import com.dragonminez.common.combat.clash.StrikeClash;
 import com.dragonminez.common.combat.logic.player.MeleeWindupTracker;
+import com.dragonminez.common.combat.logic.weapon.WeaponRegistry;
+import com.dragonminez.common.combat.weapon.WeaponAttributes;
 import com.dragonminez.common.config.ConfigManager;
 import com.dragonminez.common.config.FormConfig;
 import com.dragonminez.common.events.DMZEvent;
@@ -106,6 +108,39 @@ public class TickHandler {
 	private static final Map<UUID, Integer> auraLightLevels = new HashMap<>();
 	private static final Map<UUID, Integer> forceKillGraceByPlayer = new HashMap<>();
 	private static final Map<UUID, Integer> otherworldTpGraceByPlayer = new HashMap<>();
+
+	/**
+	 * How many back slots one weapon may occupy: two take two, one-handed take one.
+	 *
+	 * <p>Read straight from {@code weapon_attributes} rather than a hardcoded list, so it tracks
+	 * whatever the datapack says - currently {@code katana}, {@code staff} and {@code claymore}
+	 * (the Yajirobe Katana, Power Pole and Z Sword) are {@code two_handed: true} while
+	 * {@code sword}, the Brave Sword's parent, is not.
+	 *
+	 * <p>Two-handed weapons render once because that is EED's two-handed stance: it hides the off
+	 * hand when one is wielded, and DragonMineZ already hides the off-hand item in the hand for the
+	 * same reason ({@code DMZPlayerItemInHandLayer} returns an empty stack). A mirrored second copy
+	 * would contradict both.
+	 *
+	 * <p>Unknown weapons default to two slots so this never silently hides something.
+	 */
+	private static int allowedSlots(ItemStack stack) {
+		WeaponAttributes attributes = WeaponRegistry.getAttributes(stack);
+		return attributes != null && attributes.isTwoHanded() ? 1 : 2;
+	}
+
+	/**
+	 * Adds one back slot unless it would duplicate a weapon that only takes a single slot.
+	 *
+	 * <p>One-handed weapons are deliberately still allowed twice - two Brave Swords on the back is
+	 * the point of the second slot - so the refusal is scoped to two-handed items only.
+	 */
+	private static void addBackSlot(List<String> slots, ItemStack stack) {
+		if (slots.size() >= 2) return;
+		String id = stack.getDescriptionId();
+		if (slots.contains(id) && allowedSlots(stack) == 1) return;
+		slots.add(id);
+	}
 
 	static {
 		registerActionModeHandlers();
@@ -389,9 +424,13 @@ public class TickHandler {
 				// needing the slot index (getSelected() returns an ItemStack, not an int).
 				ItemStack heldMain = serverPlayer.getMainHandItem();
 				ItemStack heldOff = serverPlayer.getOffhandItem();
+				// The Yajirobe katana is two-handed (katana.json sets "two_handed"), so it takes one
+				// slot - a second copy stays off the right hip rather than stacking two copies of
+				// the same model, which is EED's two-handed stance applied to our own render.
+				int maxKatanaSlots = allowedSlots(MainItems.KATANA_YAJIROBE.get().getDefaultInstance());
 				int katanaCount = 0;
 				int containerSize = serverPlayer.getInventory().getContainerSize();
-				for (int i = 0; i < containerSize && katanaCount < 2; i++) {
+				for (int i = 0; i < containerSize && katanaCount < maxKatanaSlots; i++) {
 					ItemStack stack = serverPlayer.getInventory().getItem(i);
 					if (stack.isEmpty() || stack.getItem() != MainItems.KATANA_YAJIROBE.get()) continue;
 					if (stack == heldMain || stack == heldOff) continue;
@@ -468,14 +507,8 @@ public class TickHandler {
 				// index. Deliberately NOT de-duplicated by id: two swords with the same id both have
 				// to show, which is the entire point of having a second slot.
 				List<String> backSlots = new ArrayList<>(2);
-				for (ItemStack held : heldWeapons) {
-					if (backSlots.size() >= 2) break;
-					backSlots.add(held.getDescriptionId());
-				}
-				for (ItemStack extra : stowedWeapons) {
-					if (backSlots.size() >= 2) break;
-					backSlots.add(extra.getDescriptionId());
-				}
+				for (ItemStack held : heldWeapons) addBackSlot(backSlots, held);
+				for (ItemStack extra : stowedWeapons) addBackSlot(backSlots, extra);
 
 				// How many leading slots are blades-in-hand. renderSword reads this to choose
 				// between an empty sheath and a whole sword; asking isHolding(item) instead made
