@@ -80,8 +80,6 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 	private static  float BRAVE_BACK_ROT_Y = 0.0F;
 	private static  float BRAVE_BACK_ROT_Z = 135.0f;
 	private static  float BRAVE_BACK_SCALE = 0.9F;
-	/** Lateral gap between the two back-weapon slots, in geo units (16 = one block). */
-	private static  float BACK_WEAPON_SLOT2_OFFSET = 4.0F;
 	private static boolean loggedBackSlots;
 	private static final ResourceLocation POWER_POLE_TEXTURE = ResourceLocation.fromNamespaceAndPath(Reference.MOD_ID, "textures/item/weapons/power_pole.png");
 
@@ -815,26 +813,27 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 	}
 
 	/**
-	 * Moves the second back-weapon slot to the other side of the back and mirrors it, so two stowed
-	 * weapons read as a symmetric pair instead of stacking in the same place.
+	 * Reflects a back-weapon slot about the body's centre line, so the second sword lands on the
+	 * opposite side of the back instead of stacking on the first.
 	 *
-	 * <p>Follows the shape EED gives its two-entry weapon groups - its {@code tacz_guns} pair sits at
-	 * {@code posX +18 / -18} with the second entry flipped. The mirror is about the <em>body bone's
-	 * own pivot</em> rather than the current pose origin, otherwise the flip lands wherever the pose
-	 * happens to be and the weapon jumps away from the back.
+	 * <p>Deliberately a <em>pure</em> reflection with no lateral offset. The earlier version added
+	 * +4 units to the offset, and with the transform evaluating to {@code x' = offset - x} and the
+	 * weapon pivoting near {@code x = -7}, slot zero sat correctly on the back while slot one landed
+	 * around {@code +11} - roughly half a body to the right of the player. Dropping the offset makes
+	 * the pair symmetric about the centre by construction, which is also why there is nothing here
+	 * left to tune by eye.
 	 *
-	 * <p>Two things to tune by eye, and nothing else in the slot change depends on them:
-	 * {@link #BACK_WEAPON_SLOT2_OFFSET} sets how far apart the pair sits, and dropping the
-	 * {@code scale(-1, 1, 1)} would un-mirror it. Left/right mirroring is safe here because every
-	 * back-weapon model is drawn with {@code entityCutoutNoCull}, so the flipped winding is never
-	 * culled.
+	 * <p>The flip is about the <em>body bone's own pivot</em> rather than the current pose origin,
+	 * otherwise the reflection lands wherever the pose happens to be and the weapon jumps off the
+	 * back. Reflecting is safe because every back-weapon model is drawn with
+	 * {@code entityCutoutNoCull}, so the flipped winding is never culled.
 	 */
 	private static void mirrorToOtherSide(PoseStack poseStack, GeoBone playerBodyBone) {
 		float pivotX = playerBodyBone.getPivotX();
 		float pivotY = playerBodyBone.getPivotY();
 		float pivotZ = playerBodyBone.getPivotZ();
 
-		poseStack.translate(pivotX + BACK_WEAPON_SLOT2_OFFSET, pivotY, pivotZ);
+		poseStack.translate(pivotX, pivotY, pivotZ);
 		poseStack.scale(-1.0F, 1.0F, 1.0F);
 		poseStack.translate(-pivotX, -pivotY, -pivotZ);
 	}
