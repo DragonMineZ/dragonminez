@@ -3,6 +3,7 @@ package com.dragonminez.client.render.layer;
 import com.dragonminez.client.animation.IPlayerAnimatable;
 import com.dragonminez.client.render.util.WeaponGripProfile;
 import com.dragonminez.client.systems.FormVisualTransition;
+import com.dragonminez.common.compat.EnhancedEquipmentDisplayCompat;
 import com.dragonminez.common.combat.logic.player.PlayerAttackHelper;
 import com.dragonminez.common.combat.logic.weapon.WeaponRegistry;
 import com.dragonminez.common.stats.StatsCapability;
@@ -72,10 +73,24 @@ public class DMZPlayerItemInHandLayer<T extends AbstractClientPlayer & GeoAnimat
 
 		if (isTwoHanded && (rightIsOffhand || leftIsOffhand)) return ItemStack.EMPTY;
 
-		if (name.equals(RIGHT_GRIP)) return animatable.getMainArm() == HumanoidArm.RIGHT ? animatable.getMainHandItem() : animatable.getOffhandItem();
-		if (name.equals(LEFT_GRIP)) return animatable.getMainArm() == HumanoidArm.LEFT ? animatable.getMainHandItem() : animatable.getOffhandItem();
+		if (name.equals(RIGHT_GRIP)) return gripStack(animatable, animatable.getMainArm() == HumanoidArm.RIGHT);
+		if (name.equals(LEFT_GRIP)) return gripStack(animatable, animatable.getMainArm() == HumanoidArm.LEFT);
 
 		return null;
+	}
+
+	/**
+	 * The stack carried by one grip, {@code mainGrip} telling the main hand from the off hand.
+	 *
+	 * <p>The off hand yields to Enhanced Equipment Display when EED has taken the shield onto the
+	 * player's back: EED then draws it as body equipment itself, so keeping it in the hand as well
+	 * would show the shield in both places at once. With EED absent - or with its
+	 * {@code shieldOnBack} turned off - this is the same stack as before.
+	 */
+	private ItemStack gripStack(T animatable, boolean mainGrip) {
+		if (mainGrip) return animatable.getMainHandItem();
+		ItemStack offhand = animatable.getOffhandItem();
+		return EnhancedEquipmentDisplayCompat.ridesOnBack(animatable, offhand) ? ItemStack.EMPTY : offhand;
 	}
 
 	@Override

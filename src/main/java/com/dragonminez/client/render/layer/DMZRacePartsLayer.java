@@ -16,6 +16,7 @@ import com.dragonminez.client.util.ColorUtils;
 import com.dragonminez.client.util.FusionOriginBones;
 import com.dragonminez.client.util.SaiyanTailRules;
 import com.dragonminez.client.util.SkinGathererProvider;
+import com.dragonminez.common.compat.EnhancedEquipmentDisplayCompat;
 import com.dragonminez.common.config.ConfigManager;
 import com.dragonminez.common.config.FormConfig;
 import com.dragonminez.common.config.RaceCharacterConfig;
@@ -731,6 +732,13 @@ public class DMZRacePartsLayer<T extends AbstractClientPlayer & GeoAnimatable> e
 	}
 
 	private void renderSword(PoseStack poseStack, T animatable, GeoBone playerBodyBone, MultiBufferSource bufferSource, float partialTick, int packedLight) {
+		// Enhanced Equipment Display already draws every carried weapon on the body, so yielding
+		// here is what keeps the sheathed katana and the back weapon on screen exactly once.
+		// This branch is only reached outside first person, which is where EED renders; EED skips
+		// the local player in first person unless its own profile opts in, so the first person
+		// render above stays ours.
+		if (EnhancedEquipmentDisplayCompat.isLoaded()) return;
+
 		var statsCap = StatsProvider.get(StatsCapability.INSTANCE, animatable);
 		var stats = statsCap.orElse(new StatsData(animatable));
 

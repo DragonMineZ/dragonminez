@@ -91,6 +91,11 @@ public class DMZThirdPartyLayerForwarder<T extends AbstractClientPlayer & GeoAni
 		for (RenderLayer layer : layers) {
 			Class<?> layerClass = layer.getClass();
 			if (VANILLA_LAYER_CLASSES.contains(layerClass)) continue;
+			// Third-party mods may replace a vanilla layer with a subclass instead of
+			// adding a new one (Enhanced Equipment Display swaps PlayerItemInHandLayer
+			// for OffHandShieldLayer). Exact-class matching above would forward that
+			// subclass and draw the held item a second time, so match by type here.
+			if (layer instanceof ItemInHandLayer) continue;
 
 			String className = layerClass.getName().toLowerCase();
 			if (className.contains("cosmeticarmor") || className.contains("cosarmor")) continue;
