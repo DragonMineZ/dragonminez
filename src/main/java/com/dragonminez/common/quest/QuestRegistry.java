@@ -4,6 +4,7 @@ import com.dragonminez.Env;
 import com.dragonminez.LogUtil;
 import com.dragonminez.common.config.ConfigManager;
 import com.dragonminez.common.diagnostics.JsonLoadReport;
+import com.dragonminez.common.network.S2C.SyncQuestRegistryS2C;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
@@ -133,6 +134,10 @@ public class QuestRegistry {
 		OBJECTIVE_INDEX.clear();
 		QUEST_GIVER_INDEX.clear();
 		TURN_IN_INDEX.clear();
+		// The compressed registry packet is built once and reused per join (issue #74), so it
+		// has to be dropped before the data underneath it changes - including the early-return
+		// paths below, where the maps are cleared but never refilled.
+		SyncQuestRegistryS2C.invalidateCache();
 
 		if (server == null) {
 			LogUtil.error(Env.COMMON, "QuestRegistry: cannot load — server is null");

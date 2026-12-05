@@ -167,11 +167,15 @@ public final class RaidSiteManager {
 
 			for (int dx = -SCAN_RADIUS_CHUNKS; dx <= SCAN_RADIUS_CHUNKS; dx++) {
 				for (int dz = -SCAN_RADIUS_CHUNKS; dz <= SCAN_RADIUS_CHUNKS; dz++) {
-					ChunkPos chunkPos = new ChunkPos(origin.x + dx, origin.z + dz);
-					long key = chunkPos.toLong();
+					// Packed longs instead of ChunkPos: the old code allocated 169 ChunkPos per
+					// pass *before* the visited check, so the set deduped lookups but never the
+					// allocations (issue #66).
+					int chunkX = origin.x + dx;
+					int chunkZ = origin.z + dz;
+					long key = ChunkPos.asLong(chunkX, chunkZ);
 					if (!visited.add(key)) continue;
 
-					LevelChunk chunk = level.getChunkSource().getChunkNow(chunkPos.x, chunkPos.z);
+					LevelChunk chunk = level.getChunkSource().getChunkNow(chunkX, chunkZ);
 					if (chunk == null) continue;
 
 					for (Structure structure : structures) {
