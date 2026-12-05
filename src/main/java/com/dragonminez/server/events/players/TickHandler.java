@@ -558,6 +558,9 @@ public class TickHandler {
 		flySprintAuraTicks.remove(playerId);
 		unlitFlySprintAura.remove(playerId);
 		StatsDeltaSync.clear(playerId);
+		// The per-tick projectile-scan cache is keyed by player UUID, which is never reused -
+		// without this an entry would outlive the player until restart (issue #63).
+		TechniqueDispatcher.clearPlayer(playerId);
 		masterySecondsByPlayer.remove(playerId);
 		playerTickCounters.remove(playerId);
 		forceKillGraceByPlayer.remove(playerId);
