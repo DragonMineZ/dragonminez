@@ -5,6 +5,7 @@ import com.dragonminez.common.init.MainSounds;
 import com.dragonminez.common.init.entities.ki.*;
 import com.dragonminez.common.passives.ClassPassives;
 import com.dragonminez.common.stats.StatsData;
+import com.dragonminez.common.util.TickKeyedCache;
 import com.dragonminez.server.events.players.combat.KiTechniqueHandler;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundSource;
@@ -19,6 +20,8 @@ import net.minecraft.world.phys.Vec3;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Supplier;
 
 public class TechniqueDispatcher {
 
@@ -480,29 +483,57 @@ public class TechniqueDispatcher {
 		return Math.max(20, (int) (base * chargeMultiplier));
 	}
 
+	// --- per-tick projectile scan cache (issue #63) --------------------------------
+	// Each of these walks every entity section in a 64³ box and allocates a fresh List, up to
+	// four times per player per tick - while the answers cannot change within a tick. Only the
+	// scan half is memoised: the charging-technique checks below read live state and stay
+	// outside the cache. Server levels only, because in singleplayer the client and the
+	// integrated server share this JVM *and* the player's UUID, so a shared entry would let
+	// one side hand the other its answer. Evicted from TickHandler.onPlayerLogout.
+	private static final TickKeyedCache<Boolean> FIRING = new TickKeyedCache<>();
+	private static final TickKeyedCache<Boolean> STEERABLE = new TickKeyedCache<>();
+	private static final TickKeyedCache<Boolean> MOVEMENT_RESTRICTED = new TickKeyedCache<>();
+	private static final TickKeyedCache<Boolean> ACTION_RESTRICTED = new TickKeyedCache<>();
+
+	public static void clearPlayer(UUID playerId) {
+		FIRING.remove(playerId);
+		STEERABLE.remove(playerId);
+		MOVEMENT_RESTRICTED.remove(playerId);
+		ACTION_RESTRICTED.remove(playerId);
+	}
+
+	private static Boolean cached(Player player, TickKeyedCache<Boolean> cache, Supplier<Boolean> compute) {
+		if (player.level().isClientSide) return compute.get();
+		return cache.get(player.getUUID(), player.tickCount, compute);
+	}
+
 	public static boolean isFiringKiAttack(Player player) {
-		List<AbstractKiProjectile> projectiles = player.level().getEntitiesOfClass(AbstractKiProjectile.class, player.getBoundingBox().inflate(32.0D));
-		for (AbstractKiProjectile ki : projectiles) if (ki.getOwner() != null && ki.getOwner().getUUID().equals(player.getUUID())) if (ki.isFiring()) return true;
-		return false;
+		return cached(player, FIRING, () -> {
+			List<AbstractKiProjectile> projectiles = player.level().getEntitiesOfClass(AbstractKiProjectile.class, player.getBoundingBox().inflate(32.0D));
+			for (AbstractKiProjectile ki : projectiles) if (ki.getOwner() != null && ki.getOwner().getUUID().equals(player.getUUID())) if (ki.isFiring()) return true;
+			return false;
+		});
 	}
 
 	public static boolean isFiringSteerableKiAttack(Player player) {
-		List<AbstractKiProjectile> projectiles = player.level().getEntitiesOfClass(AbstractKiProjectile.class, player.getBoundingBox().inflate(32.0D));
-		for (AbstractKiProjectile ki : projectiles) {
-			if (ki.getOwner() == null || !ki.getOwner().getUUID().equals(player.getUUID())) continue;
-			if (ki instanceof KiWaveEntity wave && wave.isFiring() && wave.getSteerRate() > 0.0F) return true;
-		}
-		return false;
+		return cached(player, STEERABLE, () -> {
+			List<AbstractKiProjectile> projectiles = player.level().getEntitiesOfClass(AbstractKiProjectile.class, player.getBoundingBox().inflate(32.0D));
+			for (AbstractKiProjectile ki : projectiles) {
+				if (ki.getOwner() == null || !ki.getOwner().getUUID().equals(player.getUUID())) continue;
+				if (ki instanceof KiWaveEntity wave && wave.isFiring() && wave.getSteerRate() > 0.0F) return true;
+			}
+			return false;
+		});
 	}
 
 	public static boolean isMovementRestrictedKiAttack(Player player, StatsData data) {
 		if (isChargingRestrictedTechniqueType(getCurrentChargingKiType(data), true)) return true;
-		return hasOwnedProjectileWithRestriction(player, true);
+		return cached(player, MOVEMENT_RESTRICTED, () -> hasOwnedProjectileWithRestriction(player, true));
 	}
 
 	public static boolean isActionRestrictedKiAttack(Player player, StatsData data) {
 		if (isChargingRestrictedTechniqueType(getCurrentChargingKiType(data), false)) return true;
-		return hasOwnedProjectileWithRestriction(player, false);
+		return cached(player, ACTION_RESTRICTED, () -> hasOwnedProjectileWithRestriction(player, false));
 	}
 
 	public static KiAttackData.KiType getChargingKiType(StatsData data) {
