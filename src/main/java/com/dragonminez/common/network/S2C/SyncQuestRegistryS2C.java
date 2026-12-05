@@ -94,19 +94,36 @@ public class SyncQuestRegistryS2C {
 	}
 
 	@Nullable
+	/**
+	 * Built at most once per quest-registry load. The payload is the whole quest source
+	 * (~236 KB of saga/side-quest JSON) serialised and deflated at {@code BEST_COMPRESSION},
+	 * and this used to run for every joining player - twice when structure hints resolved
+	 * after login - plus once per recipient of a reload (issue #74).
+	 * {@link #invalidateCache()} is called from {@code QuestRegistry.loadAll}.
+	 */
+	private static volatile SyncQuestRegistryS2C cached;
+
 	public static SyncQuestRegistryS2C fromRegistry() {
+		SyncQuestRegistryS2C packet = cached;
+		if (packet != null) return packet;
 		try {
-			SyncQuestRegistryS2C packet = new SyncQuestRegistryS2C(QuestRegistry.getAllSagas(), QuestRegistry.getAllQuests());
+			packet = new SyncQuestRegistryS2C(QuestRegistry.getAllSagas(), QuestRegistry.getAllQuests());
 			if (packet.payloadSize() > MAX_PAYLOAD_BYTES) {
 				LogUtil.error(Env.SERVER, "SyncQuestRegistryS2C: the quest registry takes {} bytes compressed (limit {}); clients will not receive quests until it is smaller",
 						packet.payloadSize(), MAX_PAYLOAD_BYTES);
 				return null;
 			}
+			cached = packet;
 			return packet;
 		} catch (Exception e) {
 			LogUtil.error(Env.SERVER, "SyncQuestRegistryS2C: failed to serialize the quest registry: {}", e.toString());
 			return null;
 		}
+	}
+
+	/** Drops the cached payload so the next join or reload rebuilds it from current data. */
+	public static void invalidateCache() {
+		cached = null;
 	}
 
 	public static boolean sendTo(@Nullable SyncQuestRegistryS2C packet, @Nullable ServerPlayer player) {
