@@ -918,6 +918,12 @@ public final class Tournament {
 		@Nullable
 		public static UUID ownerOf(Entity entity) {
 			if (entity == null) return null;
+			// No match in progress: skip the persistent-data read (and the CompoundTag it
+			// lazily creates on entities that have none). This runs on every mob hurt and
+			// every mob retarget while ACTIVE is empty - which is ~always outside a
+			// tournament (issue #71). The other callers are all inside match-scoped code
+			// that already requires ACTIVE to be non-empty.
+			if (ACTIVE.isEmpty()) return null;
 			String owner = entity.getPersistentData().getString(MATCH_TAG);
 			if (owner.isEmpty()) return null;
 			try {
