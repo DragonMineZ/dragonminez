@@ -22,17 +22,20 @@ import com.dragonminez.common.network.CompressionUtil;
 import com.dragonminez.common.network.NetworkHandler;
 import com.dragonminez.common.network.S2C.SyncServerConfigS2C;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraftforge.server.ServerLifecycleHooks;
 import net.minecraftforge.registries.RegistryObject;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -69,8 +72,22 @@ public class ConfigManager {
 	private static final List<String> CACHED_CONFIG_FILES = new ArrayList<>();
 
 	private static Map<String, FormConfig> STACK_FORMS = new HashMap<>();
-	private static final Map<String, RaidDefinition> RAIDS = new LinkedHashMap<>();
-	private static final Map<String, TournamentDefinition> TOURNAMENTS = new LinkedHashMap<>();
+	/**
+	 * Raid definitions come from three layers: the Java defaults, the config folder, and (from
+	 * the reload listener) a datapack. The merged view is published as a snapshot; see
+	 * {@link DefinitionLayers} for the precedence.
+	 */
+	private static Map<String, RaidDefinition> raidCodeDefaults = Collections.emptyMap();
+	private static Map<String, RaidDefinition> raidFileLayer = Collections.emptyMap();
+	private static volatile Map<String, RaidDefinition> raidDatapackLayer = Collections.emptyMap();
+	private static volatile Map<String, RaidDefinition> RAIDS = Collections.emptyMap();
+
+	private static Map<String, TournamentDefinition> tournamentCodeDefaults = Collections.emptyMap();
+	private static Map<String, TournamentDefinition> tournamentFileLayer = Collections.emptyMap();
+	private static volatile Map<String, TournamentDefinition> tournamentDatapackLayer = Collections.emptyMap();
+	private static volatile Map<String, TournamentDefinition> TOURNAMENTS = Collections.emptyMap();
+
+	private static final AtomicBoolean LAYERING_LOGGED = new AtomicBoolean();
 	public static final String SYNC_END_MARKER = "__end__";
 	private static final String SYNC_EXCLUDED_SERVER_SECTION = "storage";
 
@@ -152,8 +169,8 @@ public class ConfigManager {
 	}
 
 	private static void loadRaids() throws IOException {
-		RAIDS.clear();
 		Files.createDirectories(RAIDS_DIR);
+		Map<String, RaidDefinition> fileLayer = new LinkedHashMap<>();
 
 		Map<String, RaidDefinition> shipped = RaidDefaults.create();
 		for (Map.Entry<String, RaidDefinition> entry : shipped.entrySet()) {
@@ -161,7 +178,7 @@ public class ConfigManager {
 			RaidDefinition loaded = loadAndValidate(path, RaidDefinition.class, entry::getValue,
 					RaidDefinition::getConfigVersion, RaidDefinition::setConfigVersion,
 					RaidDefinition.CURRENT_VERSION, null);
-			if (loaded != null) RAIDS.put(entry.getKey(), loaded);
+			if (loaded != null) fileLayer.put(entry.getKey(), loaded);
 		}
 
 		try (Stream<Path> stream = Files.list(RAIDS_DIR)) {
@@ -176,7 +193,7 @@ public class ConfigManager {
 
 						try {
 							RaidDefinition custom = LOADER.loadConfig(path, RaidDefinition.class);
-							if (custom != null) RAIDS.put(id, custom);
+							if (custom != null) fileLayer.put(id, custom);
 						} catch (Exception e) {
 							LogUtil.error(Env.COMMON, "Could not read custom raid '{}': {}", id, e.getMessage());
 							JsonLoadReport.error("config", "raids/" + id + ".json",
@@ -185,18 +202,27 @@ public class ConfigManager {
 					});
 		}
 
+		raidCodeDefaults = shipped;
+		raidFileLayer = fileLayer;
+		publishRaids();
+
 		LogUtil.info(Env.COMMON, "Loaded {} raid definition(s): {}", RAIDS.size(), RAIDS.keySet());
+	}
+
+	/** Rebuilds the published raid view: code default < config file < datapack. */
+	private static void publishRaids() {
+		RAIDS = Collections.unmodifiableMap(DefinitionLayers.merge(raidCodeDefaults, raidFileLayer, raidDatapackLayer));
 	}
 
 	/** Raid id to definition, in load order. Feed this to {@code RaidTypes.reload(...)}. */
 	public static Map<String, RaidDefinition> getRaids() {
-		return Collections.unmodifiableMap(RAIDS);
+		return RAIDS;
 	}
 
 	/** Mirrors {@link #loadRaids()}: shipped defaults get the version merge, extra files load as-is. */
 	private static void loadTournaments() throws IOException {
-		TOURNAMENTS.clear();
 		Files.createDirectories(TOURNAMENTS_DIR);
+		Map<String, TournamentDefinition> fileLayer = new LinkedHashMap<>();
 
 		Map<String, TournamentDefinition> shipped = TournamentDefinition.Defaults.create();
 		for (Map.Entry<String, TournamentDefinition> entry : shipped.entrySet()) {
@@ -204,7 +230,7 @@ public class ConfigManager {
 			TournamentDefinition loaded = loadAndValidate(path, TournamentDefinition.class, entry::getValue,
 					TournamentDefinition::getConfigVersion, TournamentDefinition::setConfigVersion,
 					TournamentDefinition.CURRENT_VERSION, null);
-			if (loaded != null) TOURNAMENTS.put(entry.getKey(), loaded);
+			if (loaded != null) fileLayer.put(entry.getKey(), loaded);
 		}
 
 		try (Stream<Path> stream = Files.list(TOURNAMENTS_DIR)) {
@@ -219,7 +245,7 @@ public class ConfigManager {
 
 						try {
 							TournamentDefinition custom = LOADER.loadConfig(path, TournamentDefinition.class);
-							if (custom != null) TOURNAMENTS.put(id, custom);
+							if (custom != null) fileLayer.put(id, custom);
 						} catch (Exception e) {
 							LogUtil.error(Env.COMMON, "Could not read custom tournament '{}': {}", id, e.getMessage());
 							JsonLoadReport.error("config", "tournaments/" + id + ".json",
@@ -228,11 +254,46 @@ public class ConfigManager {
 					});
 		}
 
+		tournamentCodeDefaults = shipped;
+		tournamentFileLayer = fileLayer;
+		publishTournaments();
+
 		LogUtil.info(Env.COMMON, "Loaded {} tournament definition(s): {}", TOURNAMENTS.size(), TOURNAMENTS.keySet());
 	}
 
+	/**
+	 * Rebuilds the published tournament view: the datapack supplies the definition, the config
+	 * file contributes its ring (the one value written back to disk).
+	 */
+	private static void publishTournaments() {
+		TOURNAMENTS = Collections.unmodifiableMap(
+				DefinitionLayers.overlayRing(tournamentCodeDefaults, tournamentFileLayer, tournamentDatapackLayer));
+	}
+
 	public static Map<String, TournamentDefinition> getTournaments() {
-		return Collections.unmodifiableMap(TOURNAMENTS);
+		return TOURNAMENTS;
+	}
+
+	/**
+	 * Publishes the datapack layer for raids and tournaments. Called from the resource reload
+	 * listener on the server thread, so a pack can add or override definitions with
+	 * {@code /reload} without touching the config folder.
+	 *
+	 * <p>Deliberately separate from {@link #reload()}: the config folder stays a layer rather
+	 * than the source of truth, and the two reload paths can fire in either order - each one
+	 * re-merges from all three layers, so neither can drop another's data.
+	 */
+	public static void applyDatapackDefinitions(ResourceManager resourceManager) {
+		raidDatapackLayer = Collections.unmodifiableMap(DatapackDefinitions.read(resourceManager, "raids", RaidDefinition.class));
+		tournamentDatapackLayer = Collections.unmodifiableMap(DatapackDefinitions.read(resourceManager, "tournaments", TournamentDefinition.class));
+		publishRaids();
+		publishTournaments();
+
+		if (LAYERING_LOGGED.compareAndSet(false, true)) {
+			LogUtil.info(Env.COMMON, "Raid/tournament definitions layer as code default < config folder < datapack, "
+							+ "with the config folder supplying a tournament's ring. Datapack layer holds {} raid(s) and {} tournament(s).",
+					raidDatapackLayer.size(), tournamentDatapackLayer.size());
+		}
 	}
 
 	/**

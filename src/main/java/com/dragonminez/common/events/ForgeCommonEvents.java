@@ -781,6 +781,23 @@ public class ForgeCommonEvents {
 				WeaponRegistry.loadAttributes(resourceManager);
 			}
 		});
+		// Raids and tournaments are data like any other: a pack shipping
+		// data/<namespace>/raids/<id>.json is picked up by /reload and layered over the config
+		// folder (ConfigManager.applyDatapackDefinitions).
+		event.addListener(new SimplePreparableReloadListener<Void>() {
+			@Override
+			protected Void prepare(ResourceManager resourceManager, ProfilerFiller profiler) {
+				return null;
+			}
+
+			@Override
+			protected void apply(Void dummy, ResourceManager resourceManager, ProfilerFiller profiler) {
+				ConfigManager.applyDatapackDefinitions(resourceManager);
+				// RaidTypes only refreshes on ServerStarting and via /dmzreload, so a raid the
+				// pack just added would otherwise show up in getRaids() yet never spawn.
+				RaidTypes.reload(ConfigManager.getRaids());
+			}
+		});
 	}
 
 	@SubscribeEvent
