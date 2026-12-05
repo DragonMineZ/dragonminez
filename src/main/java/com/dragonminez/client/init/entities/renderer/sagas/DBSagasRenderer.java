@@ -1,6 +1,9 @@
 package com.dragonminez.client.init.entities.renderer.sagas;
 
+import com.dragonminez.Env;
+import com.dragonminez.LogUtil;
 import com.dragonminez.Reference;
+import com.dragonminez.common.util.ResourceIdentifiers;
 import com.dragonminez.client.init.entities.model.sagas.DBSagaModel;
 import com.dragonminez.client.init.entities.renderer.sagas.layer.DMZSagaItemInHandLayer;
 import com.dragonminez.client.render.DMZPlayerRenderer;
@@ -40,6 +43,8 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import software.bernie.geckolib.core.object.Color;
 import software.bernie.geckolib.renderer.GeoEntityRenderer;
+
+import java.util.concurrent.atomic.AtomicBoolean;
 
 
 public class DBSagasRenderer<T extends DBSagasEntity> extends GeoEntityRenderer<T> {
@@ -266,7 +271,7 @@ public class DBSagasRenderer<T extends DBSagasEntity> extends GeoEntityRenderer<
         float expansion = 1.0f + (6.0f * progress);
         float alphaCurve = (float) Math.sin(progress * Math.PI);
 
-        String auraType = animatable.getAuraType() != null && !animatable.getAuraType().isEmpty() ? animatable.getAuraType().toLowerCase() : "kakarot";
+        String auraType = safeAuraType(animatable);
         ResourceLocation crossTex = ResourceLocation.fromNamespaceAndPath(Reference.MOD_ID, "textures/entity/races/aura/" + auraType + "_cross.png");
 
         ShaderInstance shader = DMZShaders.auraShader;
@@ -319,7 +324,7 @@ public class DBSagasRenderer<T extends DBSagasEntity> extends GeoEntityRenderer<
 
         Matrix4f projectionMatrix = RenderSystem.getProjectionMatrix();
 
-        String auraType = animatable.getAuraType() != null && !animatable.getAuraType().isEmpty() ? animatable.getAuraType().toLowerCase() : "kakarot";
+        String auraType = safeAuraType(animatable);
         ResourceLocation mainTex = ResourceLocation.fromNamespaceAndPath(Reference.MOD_ID, "textures/entity/races/aura/" + auraType + "_aura.png");
         ResourceLocation crossTex = ResourceLocation.fromNamespaceAndPath(Reference.MOD_ID, "textures/entity/races/aura/" + auraType + "_cross.png");
         ResourceLocation sparkingTex = ResourceLocation.fromNamespaceAndPath(Reference.MOD_ID, "textures/entity/races/aura/sparking_effects.png");
@@ -429,7 +434,7 @@ public class DBSagasRenderer<T extends DBSagasEntity> extends GeoEntityRenderer<
 
         Matrix4f projectionMatrix = RenderSystem.getProjectionMatrix();
 
-        String auraType = animatable.getAuraType() != null && !animatable.getAuraType().isEmpty() ? animatable.getAuraType().toLowerCase() : "kakarot";
+        String auraType = safeAuraType(animatable);
         ResourceLocation mainTex = ResourceLocation.fromNamespaceAndPath(Reference.MOD_ID, "textures/entity/races/aura/" + auraType + "_aura.png");
         ResourceLocation crossTex = ResourceLocation.fromNamespaceAndPath(Reference.MOD_ID, "textures/entity/races/aura/" + auraType + "_cross.png");
         ResourceLocation sparkingTex = ResourceLocation.fromNamespaceAndPath(Reference.MOD_ID, "textures/entity/races/aura/sparking_effects.png");
@@ -529,6 +534,26 @@ public class DBSagasRenderer<T extends DBSagasEntity> extends GeoEntityRenderer<
         LightningBoltRenderer.draw(poseStack.last().pose(), RenderSystem.getProjectionMatrix(), animatable.getId(),
                 animatable.tickCount + partialTick, height * 1.05f, radius, ColorUtils.rgbIntToFloat(animatable.getLightningColor()),
                 charged, 1.0f, 1.0f);
+    }
+
+    private static final AtomicBoolean AURA_TYPE_LOGGED = new AtomicBoolean();
+
+    /**
+     * Aura type comes from synced entity data, so it is attacker-controllable input and is
+     * interpolated straight into a {@link ResourceLocation} path. A value with a slash, a
+     * colon or a traversal segment used to escape the aura folder (or make the
+     * ResourceLocation constructor throw mid-frame); it now falls back to the default and
+     * logs once, since this runs every frame for every aura.
+     */
+    private static String safeAuraType(DBSagasEntity animatable) {
+        String raw = animatable.getAuraType();
+        if (raw == null || raw.isEmpty()) return "kakarot";
+        String lower = raw.toLowerCase();
+        if (ResourceIdentifiers.isValidResourceName(lower)) return lower;
+        if (AURA_TYPE_LOGGED.compareAndSet(false, true)) {
+            LogUtil.warn(Env.CLIENT, "DBSagas: ignoring invalid aura type \"{}\"; using default", raw);
+        }
+        return "kakarot";
     }
 
     @Override

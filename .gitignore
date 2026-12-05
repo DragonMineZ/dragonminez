@@ -37,8 +37,9 @@ run
 run-data
 
 # otros mas
-test
-generated
+# bare patterns here silently ignored src/test and src/generated
+/test
+/generated
 
 # Files from Forge MDK
 forge*changelog.txt

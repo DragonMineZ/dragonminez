@@ -411,7 +411,10 @@ public class ConfigManager {
 		if (overwrite) {
 			boolean parsingError = reason.startsWith("Parsing error");
 			if (parsingError) {
-				LogUtil.warn(Env.COMMON, String.format("%s has malformed JSON; using defaults this session and leaving your file untouched. Reason: %s", path.getFileName(), reason));
+				// Archive instead of leaving it: an untouched malformed file made every later load
+				// fail the same way, so the config stayed on defaults until hand-repaired.
+				LogUtil.warn(Env.COMMON, String.format("%s has malformed JSON; it was archived to %s and defaults now run. Reason: %s", path.getFileName(), OLD_BACKUP_DIR, reason));
+				backupOldConfig(path);
 				return defaultProvider.get();
 			}
 
@@ -1394,7 +1397,7 @@ public class ConfigManager {
 			}
 
 			targetObj.add(key, parsedValue);
-			Files.writeString(configPath, GSON.toJson(rootObj));
+			ConfigLoader.writeAtomic(configPath, GSON.toJson(rootObj));
 			return true;
 		} catch (Exception e) {
 			LogUtil.error(Env.COMMON, "Error updating config value: " + e.getMessage());
@@ -1523,7 +1526,7 @@ public class ConfigManager {
 			JsonElement parsed = JsonParser.parseString(json);
 			Path path = CONFIG_DIR.resolve(configFilePath + ".json");
 			if (!Files.exists(path)) return false;
-			Files.writeString(path, GSON.toJson(parsed));
+			ConfigLoader.writeAtomic(path, GSON.toJson(parsed));
 			return true;
 		} catch (Exception e) {
 			LogUtil.error(Env.COMMON, "Error saving raw config '{}': {}", configFilePath, e.getMessage());

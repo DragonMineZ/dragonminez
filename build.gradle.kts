@@ -203,7 +203,11 @@ dependencies {
     compileOnly("org.mariadb.jdbc:mariadb-java-client:3.5.9")
     compileOnly("com.zaxxer:HikariCP:7.1.0")
 
-    testImplementation("org.junit.jupiter:junit-jupiter:6.1.0")
+    // BOM-managed so the jupiter artifacts and the platform launcher stay on one version;
+    // a bare junit-jupiter coordinate left the launcher missing at test-execution time.
+    testImplementation(platform("org.junit:junit-bom:5.10.2"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
     // Dev utility mods
     compileOnly(fg.deobf("mezz.jei:jei-$minecraftVersion-common-api:$jeiVersion"))
