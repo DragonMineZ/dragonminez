@@ -1,5 +1,7 @@
 package com.dragonminez.common.config;
 
+import com.dragonminez.common.stats.techniques.KiAttackData;
+import com.dragonminez.common.stats.techniques.PredefinedTechniques;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
@@ -217,5 +219,50 @@ class DefinitionLayersTest {
 		assertEquals(4.0, merged.get("saiyan").get("code_only").getForms().get("ssj").getStrMultiplier(), 0.0);
 		assertTrue(merged.get("saiyan").containsKey("config_only"), "config-only groups are kept");
 		assertTrue(merged.get("human").containsKey("human_group"), "races the pack does not touch are kept");
+	}
+
+	// --- #40: techniques, datapack > config file > code default ----------------
+
+	private static TechniqueConfig.TechniqueTypeConfig waveKi(double damageMultiplier) {
+		TechniqueConfig.TechniqueTypeConfig config = TechniqueConfig.TechniqueTypeConfig.defaults();
+		config.setDamageMultiplier(damageMultiplier);
+		return config;
+	}
+
+	@Test
+	void techniquePrecedenceIsDatapackOverConfigOverCodeDefault() {
+		// The gate's case: a pack changes the WAVE ki damage multiplier, which is what
+		// kamehameha (a wave technique) uses on top of its own per-technique value.
+		TechniqueConfig fileLayer = new TechniqueConfig();
+		fileLayer.getKiAttacks().get("wave").setDamageMultiplier(1.5);
+		TechniqueConfig pack = DefinitionLayers.datapackLayer(Map.of("wave", waveKi(3.0)), Map.of(), Map.of());
+
+		TechniqueConfig allThree = DefinitionLayers.mergeTechniques(fileLayer, pack);
+		assertEquals(3.0, allThree.getKiTypeConfig(KiAttackData.KiType.WAVE).getDamageMultiplier(), 0.0,
+				"the pack wins");
+
+		TechniqueConfig noPack = DefinitionLayers.mergeTechniques(fileLayer, null);
+		assertEquals(1.5, noPack.getKiTypeConfig(KiAttackData.KiType.WAVE).getDamageMultiplier(), 0.0,
+				"without a pack the config edit wins");
+
+		TechniqueConfig untouched = DefinitionLayers.mergeTechniques(null, null);
+		assertEquals(1.0, untouched.getKiTypeConfig(KiAttackData.KiType.WAVE).getDamageMultiplier(), 0.0,
+				"with neither layer the shipped default stands");
+	}
+
+	@Test
+	void techniqueLayersKeepEntriesOnlyOneLayerHas() {
+		TechniqueConfig fileLayer = new TechniqueConfig();
+		String shippedStrike = PredefinedTechniques.STRIKE_IDS.get(0);
+		fileLayer.getStrikeAttacks().put("config_only_strike", TechniqueConfig.StrikeAttackConfig.defaults());
+
+		TechniqueConfig pack = DefinitionLayers.datapackLayer(
+				Map.of(), Map.of("pack_only_strike", TechniqueConfig.StrikeAttackConfig.defaults()), Map.of());
+
+		TechniqueConfig merged = DefinitionLayers.mergeTechniques(fileLayer, pack);
+
+		assertTrue(merged.getStrikeAttacks().containsKey(shippedStrike), "the code-default layer survives");
+		assertTrue(merged.getStrikeAttacks().containsKey("config_only_strike"), "config-only ids survive");
+		assertTrue(merged.getStrikeAttacks().containsKey("pack_only_strike"), "a pack can add an id");
 	}
 }

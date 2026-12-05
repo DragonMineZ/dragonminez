@@ -65,8 +65,13 @@ public class ConfigManager {
 	private static final String[] DEFAULT_RACES = {"human", "saiyan", "namekian", "frostdemon", "bioandroid", "majin", "glind"};
 	private static final Set<String> RACES_WITH_GENDER = new HashSet<>(Arrays.asList("human", "saiyan", "majin", "glind"));
 
-	private static final Map<String, RaceStatsConfig> RACE_STATS = new HashMap<>();
-	private static final Map<String, RaceCharacterConfig> RACE_CHARACTER = new HashMap<>();
+	/**
+	 * Config tables are rebuilt by {@link #reload()} on the server thread while client code
+	 * (and the texture/form lookups) reads them, so they are published as whole immutable
+	 * snapshots rather than mutated in place - see getAllRaceStats and friends.
+	 */
+	private static volatile Map<String, RaceStatsConfig> RACE_STATS = Collections.emptyMap();
+	private static volatile Map<String, RaceCharacterConfig> RACE_CHARACTER = Collections.emptyMap();
 	/**
 	 * Forms come from three layers: the Java defaults ({@code DefaultFormsFactory}), the
 	 * config folder, and - published by the reload listener - a datapack. The two public maps
@@ -130,6 +135,15 @@ public class ConfigManager {
 	private static TrainingConfig trainingConfig;
 	private static SkillsConfig skillsConfig;
 	private static TechniqueConfig techniqueConfig;
+	/**
+	 * The config file's own content, kept apart from the published merge above so
+	 * {@code saveWithAddedDefaults} and the config editor write only that layer and never
+	 * spill datapack content into the user's file.
+	 */
+	private static TechniqueConfig techniqueFileLayer;
+	private static volatile Map<String, TechniqueConfig.TechniqueTypeConfig> techniqueKiDatapack = Collections.emptyMap();
+	private static volatile Map<String, TechniqueConfig.StrikeAttackConfig> techniqueStrikeDatapack = Collections.emptyMap();
+	private static volatile Map<String, TechniqueConfig.EvasionAttackConfig> techniqueEvasionDatapack = Collections.emptyMap();
 	private static EntitiesConfig entitiesConfig;
 
 	public static void initialize() {
@@ -152,6 +166,40 @@ public class ConfigManager {
 		} catch (IOException e) {
 			LogUtil.error(Env.COMMON, "Error initializing configuration system: {}", e.getMessage());
 		}
+	}
+
+	// --- copy-on-write publication -------------------------------------------------
+	// Each write builds a fresh map and publishes it with one volatile write, so a reader
+	// iterating the previous snapshot during a reload sees a consistent (if slightly stale)
+	// table instead of a ConcurrentModificationException.
+
+	private static void putRaceStats(String race, RaceStatsConfig stats) {
+		Map<String, RaceStatsConfig> copy = new HashMap<>(RACE_STATS);
+		copy.put(race, stats);
+		RACE_STATS = Collections.unmodifiableMap(copy);
+	}
+
+	private static void putRaceCharacter(String race, RaceCharacterConfig character) {
+		Map<String, RaceCharacterConfig> copy = new HashMap<>(RACE_CHARACTER);
+		copy.put(race, character);
+		RACE_CHARACTER = Collections.unmodifiableMap(copy);
+	}
+
+	/** Clears the two config tables and, with them, the form layers that merge onto them. */
+	private static void clearRaceSnapshots() {
+		RACE_STATS = Collections.emptyMap();
+		RACE_CHARACTER = Collections.emptyMap();
+		clearFormLayers();
+	}
+
+	/**
+	 * Rebuilds the published technique config: code defaults (a fresh {@link TechniqueConfig}'s
+	 * constructor runs {@code createDefaults()}) &lt; config file &lt; datapack. The file keeps
+	 * its own reference, so writes never round-trip through the merge.
+	 */
+	private static void publishTechniques() {
+		techniqueConfig = DefinitionLayers.mergeTechniques(techniqueFileLayer, DefinitionLayers.datapackLayer(
+				techniqueKiDatapack, techniqueStrikeDatapack, techniqueEvasionDatapack));
 	}
 
 	// --- form layers --------------------------------------------------------------
@@ -228,9 +276,7 @@ public class ConfigManager {
 		JsonLoadReport.clear("config");
 
 		try {
-			RACE_STATS.clear();
-			RACE_CHARACTER.clear();
-			clearFormLayers();
+			clearRaceSnapshots();
 			LOADED_RACES.clear();
 			clearStackFormLayers();
 			CACHED_CONFIG_FILES.clear();
@@ -374,13 +420,22 @@ public class ConfigManager {
 		publishForms();
 		publishStackForms();
 
+		techniqueKiDatapack = Collections.unmodifiableMap(
+				DatapackDefinitions.read(resourceManager, "techniques/ki", TechniqueConfig.TechniqueTypeConfig.class));
+		techniqueStrikeDatapack = Collections.unmodifiableMap(
+				DatapackDefinitions.read(resourceManager, "techniques/strike", TechniqueConfig.StrikeAttackConfig.class));
+		techniqueEvasionDatapack = Collections.unmodifiableMap(
+				DatapackDefinitions.read(resourceManager, "techniques/evasion", TechniqueConfig.EvasionAttackConfig.class));
+		publishTechniques();
+
 		if (LAYERING_LOGGED.compareAndSet(false, true)) {
 			int raceFormGroups = formDatapackByRace.values().stream().mapToInt(Map::size).sum();
-			LogUtil.info(Env.COMMON, "Raid/tournament/form definitions layer as code default < config folder < datapack "
-							+ "(the config folder additionally supplies a tournament's ring). Datapack layer holds {} "
-							+ "raid(s), {} tournament(s), {} form group(s) across {} race(s) and {} stack form(s).",
+			int techniques = techniqueKiDatapack.size() + techniqueStrikeDatapack.size() + techniqueEvasionDatapack.size();
+			LogUtil.info(Env.COMMON, "Raid/tournament/form/technique definitions layer as code default < config folder < "
+							+ "datapack (the config folder additionally supplies a tournament's ring). Datapack layer holds "
+							+ "{} raid(s), {} tournament(s), {} form group(s) across {} race(s), {} stack form(s) and {} technique(s).",
 					raidDatapackLayer.size(), tournamentDatapackLayer.size(), raceFormGroups,
-					formDatapackByRace.size(), stackFormDatapackLayer.size());
+					formDatapackByRace.size(), stackFormDatapackLayer.size(), techniques);
 		}
 	}
 
@@ -856,9 +911,10 @@ public class ConfigManager {
 		combatConfig = loadAndValidate(CONFIG_DIR.resolve("combat.json"), CombatConfig.class, CombatConfig::new, CombatConfig::getConfigVersion, CombatConfig::setConfigVersion, CombatConfig.CURRENT_VERSION, null);
 		trainingConfig = loadAndValidate(CONFIG_DIR.resolve("training.json"), TrainingConfig.class, TrainingConfig::new, TrainingConfig::getConfigVersion, TrainingConfig::setConfigVersion, TrainingConfig.CURRENT_VERSION, null);
 		skillsConfig = loadAndValidate(CONFIG_DIR.resolve("skills.json"), SkillsConfig.class, SkillsConfig::new, SkillsConfig::getConfigVersion, SkillsConfig::setConfigVersion, SkillsConfig.CURRENT_VERSION, "skills.json");
-		techniqueConfig = loadAndValidate(CONFIG_DIR.resolve("techniques.json"), TechniqueConfig.class, TechniqueConfig::new, TechniqueConfig::getConfigVersion, TechniqueConfig::setConfigVersion, TechniqueConfig.CURRENT_VERSION, null);
+		techniqueFileLayer = loadAndValidate(CONFIG_DIR.resolve("techniques.json"), TechniqueConfig.class, TechniqueConfig::new, TechniqueConfig::getConfigVersion, TechniqueConfig::setConfigVersion, TechniqueConfig.CURRENT_VERSION, null);
 		if (skillsConfig.addMissingDefaults()) saveWithAddedDefaults(CONFIG_DIR.resolve("skills.json"), skillsConfig);
-		if (techniqueConfig.addMissingDefaults()) saveWithAddedDefaults(CONFIG_DIR.resolve("techniques.json"), techniqueConfig);
+		if (techniqueFileLayer.addMissingDefaults()) saveWithAddedDefaults(CONFIG_DIR.resolve("techniques.json"), techniqueFileLayer);
+		publishTechniques();
 		entitiesConfig = loadAndValidate(CONFIG_DIR.resolve("entities.json"), EntitiesConfig.class, ConfigManager::createDefaultEntitiesConfig, EntitiesConfig::getConfigVersion, EntitiesConfig::setConfigVersion, EntitiesConfig.CURRENT_VERSION, null);
 	}
 
@@ -942,8 +998,8 @@ public class ConfigManager {
 		}
 
 		putRaceFormLayers(raceName.toLowerCase(), codeDefaults, fileLayer);
-		RACE_CHARACTER.put(raceName.toLowerCase(), characterConfig);
-		RACE_STATS.put(raceName.toLowerCase(), statsConfig);
+		putRaceCharacter(raceName.toLowerCase(), characterConfig);
+		putRaceStats(raceName.toLowerCase(), statsConfig);
 		LOADED_RACES.add(raceName);
 	}
 
@@ -1026,9 +1082,7 @@ public class ConfigManager {
 	}
 
 	private static void loadAllRaces() throws IOException {
-		RACE_STATS.clear();
-		RACE_CHARACTER.clear();
-		clearFormLayers();
+		clearRaceSnapshots();
 		LOADED_RACES.clear();
 
 		for (String raceName : DEFAULT_RACES) createOrLoadRace(raceName, true);
@@ -1652,17 +1706,18 @@ public class ConfigManager {
 			skillsConfig = LOADER.loadConfig(path, SkillsConfig.class);
 			if (skillsConfig.addMissingDefaults()) saveWithAddedDefaults(path, skillsConfig);
 		} else if (configFilePath.equals("techniques")) {
-			techniqueConfig = LOADER.loadConfig(path, TechniqueConfig.class);
-			if (techniqueConfig.addMissingDefaults()) saveWithAddedDefaults(path, techniqueConfig);
+			techniqueFileLayer = LOADER.loadConfig(path, TechniqueConfig.class);
+			if (techniqueFileLayer.addMissingDefaults()) saveWithAddedDefaults(path, techniqueFileLayer);
+			publishTechniques();
 		} else if (configFilePath.equals("entities")) {
 			entitiesConfig = LOADER.loadConfig(path, EntitiesConfig.class);
 		} else if (configFilePath.startsWith("races/")) {
 			String[] parts = configFilePath.split("/");
 			String raceName = parts[1];
 			if (parts[2].equals("stats")) {
-				RACE_STATS.put(raceName.toLowerCase(), LOADER.loadConfig(path, RaceStatsConfig.class));
+				putRaceStats(raceName.toLowerCase(), LOADER.loadConfig(path, RaceStatsConfig.class));
 			} else if (parts[2].equals("character")) {
-				RACE_CHARACTER.put(raceName.toLowerCase(), LOADER.loadConfig(path, RaceCharacterConfig.class));
+				putRaceCharacter(raceName.toLowerCase(), LOADER.loadConfig(path, RaceCharacterConfig.class));
 			} else if (parts[2].equals("forms")) {
 				FormConfig formConfig = LOADER.loadConfig(path, FormConfig.class);
 				putRaceFormFile(raceName.toLowerCase(), formGroupKey(formConfig, parts[3]), formConfig);

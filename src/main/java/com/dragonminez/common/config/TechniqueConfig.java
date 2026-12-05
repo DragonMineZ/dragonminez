@@ -61,6 +61,18 @@ public class TechniqueConfig {
 		return changed;
 	}
 
+	/**
+	 * Copies every entry from {@code other} over this config's, key by key, so a later layer
+	 * wins where both define an entry and entries only one layer has survive.
+	 * Used by {@link DefinitionLayers#mergeTechniques} for the config and datapack layers.
+	 */
+	public void overlayFrom(TechniqueConfig other) {
+		if (other == null) return;
+		kiAttacks.putAll(other.kiAttacks);
+		strikeAttacks.putAll(other.strikeAttacks);
+		evasionAttacks.putAll(other.evasionAttacks);
+	}
+
 	private static int defaultEvasionCooldownTicks(String evasionId) {
 		return switch (evasionId) {
 			case "taiyoken" -> 900;

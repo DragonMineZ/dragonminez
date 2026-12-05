@@ -58,4 +58,42 @@ public final class DefinitionLayers {
 		}
 		return merged;
 	}
+
+	/**
+	 * The datapack layer for techniques: only the entries the pack ships, with no code
+	 * defaults mixed in - otherwise overlaying it would quietly push shipped defaults back
+	 * over a user's config edits.
+	 *
+	 * <p>Keys are type names for ki ({@code wave}, {@code laser}, …) and technique ids for
+	 * strikes and evasions, matching the shapes the config file has always used.
+	 */
+	public static TechniqueConfig datapackLayer(
+			Map<String, TechniqueConfig.TechniqueTypeConfig> ki,
+			Map<String, TechniqueConfig.StrikeAttackConfig> strike,
+			Map<String, TechniqueConfig.EvasionAttackConfig> evasion) {
+		TechniqueConfig pack = new TechniqueConfig();
+		pack.getKiAttacks().clear();
+		pack.getStrikeAttacks().clear();
+		pack.getEvasionAttacks().clear();
+		if (ki != null) pack.getKiAttacks().putAll(ki);
+		if (strike != null) pack.getStrikeAttacks().putAll(strike);
+		if (evasion != null) pack.getEvasionAttacks().putAll(evasion);
+		return pack;
+	}
+
+	/**
+	 * Techniques layer like raids, but per entry inside three maps rather than as ids in one:
+	 * the code-default layer is a fresh {@link TechniqueConfig} (its constructor runs
+	 * {@code createDefaults()}), then the config file overlays it, then the datapack. Each map
+	 * merges per key, so a pack may add an entry the other layers do not have.
+	 *
+	 * <p>{@code fileLayer} may be {@code null} before the config folder has been read, and
+	 * {@code datapackLayer} may be {@code null} when no pack ships techniques.
+	 */
+	public static TechniqueConfig mergeTechniques(TechniqueConfig fileLayer, TechniqueConfig datapackLayer) {
+		TechniqueConfig merged = new TechniqueConfig();
+		if (fileLayer != null) merged.overlayFrom(fileLayer);
+		if (datapackLayer != null) merged.overlayFrom(datapackLayer);
+		return merged;
+	}
 }

@@ -259,4 +259,43 @@ class DatapackDefinitionsTest {
 
 		assertEquals(Set.of("good"), packs.byRace().get("human").keySet());
 	}
+
+	// --- #40: techniques, one folder per kind ---------------------------------
+
+	@Test
+	void techniqueEntriesAreReadOutOfTheirOwnFolder() {
+		ResourceManager manager = managerOf(Map.of(
+				location("techniques/ki/wave.json"), "{\"damageMultiplier\":3.0}",
+				location("techniques/strike/meteor.json"), "{\"cooldownTicks\":42}",
+				location("techniques/evasion/somedodge.json"), "{\"cooldownTicks\":7}"));
+
+		Map<String, TechniqueConfig.TechniqueTypeConfig> ki = DatapackDefinitions.read(
+				manager, "techniques/ki", TechniqueConfig.TechniqueTypeConfig.class);
+		Map<String, TechniqueConfig.StrikeAttackConfig> strike = DatapackDefinitions.read(
+				manager, "techniques/strike", TechniqueConfig.StrikeAttackConfig.class);
+		Map<String, TechniqueConfig.EvasionAttackConfig> evasion = DatapackDefinitions.read(
+				manager, "techniques/evasion", TechniqueConfig.EvasionAttackConfig.class);
+
+		assertEquals(Set.of("wave"), ki.keySet(), "the id is the filename, keyed by type");
+		assertEquals(3.0, ki.get("wave").getDamageMultiplier(), 0.0);
+		assertEquals(Set.of("meteor"), strike.keySet());
+		assertEquals(42, strike.get("meteor").getCooldownTicks());
+		assertEquals(Set.of("somedodge"), evasion.keySet());
+		assertEquals(7, evasion.get("somedodge").getCooldownTicks());
+	}
+
+	@Test
+	void techniqueFoldersDoNotBleedIntoEachOther() {
+		ResourceManager manager = managerOf(Map.of(
+				location("techniques/ki/wave.json"), "{\"damageMultiplier\":3.0}",
+				location("techniques/strike/meteor.json"), "{\"cooldownTicks\":42}"));
+
+		Map<String, TechniqueConfig.TechniqueTypeConfig> ki = DatapackDefinitions.read(
+				manager, "techniques/ki", TechniqueConfig.TechniqueTypeConfig.class);
+		Map<String, TechniqueConfig.StrikeAttackConfig> strike = DatapackDefinitions.read(
+				manager, "techniques/strike", TechniqueConfig.StrikeAttackConfig.class);
+
+		assertFalse(ki.containsKey("meteor"), "a strike id must not appear in the ki layer");
+		assertFalse(strike.containsKey("wave"), "a ki type must not appear in the strike layer");
+	}
 }
