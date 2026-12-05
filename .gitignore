@@ -36,9 +36,10 @@ eclipse
 run
 run-data
 
-# other root dirs (bare patterns here silently ignored src/test and src/generated)
+# other root dirs (the bare "test" pattern silently ignored src/test, so only it is anchored;
+# "generated" stays bare because upstream tracks nothing under src/generated)
 /test
-/generated
+generated
 
 # Files from Forge MDK
 forge*changelog.txt
