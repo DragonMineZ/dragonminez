@@ -1,6 +1,7 @@
 package com.dragonminez.common.passives;
 
 import com.dragonminez.Reference;
+import com.dragonminez.common.combat.HealContext;
 import com.dragonminez.common.combat.SilentDamage;
 import com.dragonminez.common.events.DMZEvent;
 import com.dragonminez.common.quest.PartyManager;
@@ -24,8 +25,6 @@ import java.util.List;
 
 @Mod.EventBusSubscriber(modid = Reference.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public class PassiveEventHandler {
-
-	public static boolean suppressHealingBonus = false;
 
 	@SubscribeEvent
 	public static void onPlayerTick(TickEvent.PlayerTickEvent event) {
@@ -186,7 +185,7 @@ public class PassiveEventHandler {
 	@SubscribeEvent
 	public static void onLivingHeal(LivingHealEvent event) {
 		if (event.getEntity().level().isClientSide) return;
-		if (suppressHealingBonus) return;
+		if (HealContext.isPassiveHealingBonusSuppressed()) return;
 		if (!(event.getEntity() instanceof ServerPlayer player)) return;
 
 		StatsData data = StatsProvider.get(StatsCapability.INSTANCE, player).orElse(null);

@@ -26,7 +26,7 @@ import com.dragonminez.common.init.entities.sagas.SagaFriezaSoldier01Entity;
 import com.dragonminez.common.init.entities.sagas.SagaFriezaSoldier02Entity;
 import com.dragonminez.common.network.NetworkHandler;
 import com.dragonminez.common.network.StatsDeltaSync;
-import com.dragonminez.common.passives.PassiveEventHandler;
+import com.dragonminez.common.combat.HealContext;
 import com.dragonminez.common.network.S2C.StatsSyncS2C;
 import com.dragonminez.common.racial.impl.MajinAbsorption;
 import com.dragonminez.common.racial.impl.NamekAssimilation;
@@ -185,9 +185,10 @@ public class StatsEvents {
 				if (totalHpPulse > 0) {
 					totalHpPulse *= (float) Math.min(1.0, data.getSecondaryStatEffects().getMultiplier(SecondaryStatEffects.HP_REGEN));
 					if (totalHpPulse > 0) {
-						PassiveEventHandler.suppressHealingBonus = true;
-						serverPlayer.heal(totalHpPulse);
-						PassiveEventHandler.suppressHealingBonus = false;
+						// Copied into an effectively-final local: the lambda cannot capture the
+						// accumulator, which is multiplied in place just above.
+						float healAmount = totalHpPulse;
+						HealContext.suppressPassiveHealingBonus(() -> serverPlayer.heal(healAmount));
 					}
 				}
 
@@ -609,9 +610,7 @@ public class StatsEvents {
 					SenzuBeanItem.SenzuType senzuType = isSenzu ? senzu.getSenzuType() : SenzuBeanItem.SenzuType.ALL;
 
 					if (senzuType.restoresHealth()) {
-						PassiveEventHandler.suppressHealingBonus = true;
-						player.heal(maxHealth - player.getHealth());
-						PassiveEventHandler.suppressHealingBonus = false;
+						HealContext.suppressPassiveHealingBonus(() -> player.heal(maxHealth - player.getHealth()));
 					}
 					if (senzuType.restoresKi()) data.getResources().setCurrentEnergy(maxEnergy);
 					if (senzuType.restoresStamina()) data.getResources().setCurrentStamina(maxStamina);
@@ -626,9 +625,7 @@ public class StatsEvents {
 						player.getCooldowns().addCooldown(stack.getItem(), cooldownTicks);
 					}
 				} else if (isMediAnt) {
-					PassiveEventHandler.suppressHealingBonus = true;
-					player.heal(maxHealth * MEDI_ANT_RESTORE);
-					PassiveEventHandler.suppressHealingBonus = false;
+					HealContext.suppressPassiveHealingBonus(() -> player.heal(maxHealth * MEDI_ANT_RESTORE));
 					data.getResources().setCurrentEnergy(data.getResources().getCurrentEnergy() + maxEnergy * MEDI_ANT_RESTORE);
 					data.getResources().setCurrentStamina(data.getResources().getCurrentStamina() + maxStamina * MEDI_ANT_RESTORE);
 					player.getCooldowns().addCooldown(stack.getItem(), ConfigManager.getServerConfig().getGameplay().getSenzuCooldownTicks());

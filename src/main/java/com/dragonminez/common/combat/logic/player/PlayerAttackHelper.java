@@ -372,9 +372,13 @@ public class PlayerAttackHelper {
 
     public static void offhandAttributes(Player player, Runnable runnable) {
         synchronized (attributesLock) {
+            var scope = new TransientAttributeScope(player.getAttributes());
             setAttributesForOffHandAttack(player, true);
-            runnable.run();
-            setAttributesForOffHandAttack(player, false);
+            // The unswap is registered rather than called after the body: it used to sit on the
+            // straight-line path, so a throwing callback left the player on off-hand attributes
+            // until relog.
+            scope.onRestore(() -> setAttributesForOffHandAttack(player, false));
+            scope.run(runnable);
         }
     }
 

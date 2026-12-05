@@ -16,7 +16,12 @@ public class BetaWhitelist {
 	public static final String DEV_USERNAME = "Dev";
 	public static final String WHITELIST_URL = "https://raw.githubusercontent.com/DragonMineZ/.github/refs/heads/main/allowed_betatesters.txt";
 	private static final List<String> FALLBACK_LIST = Arrays.asList("Dev", "ImYuseix", "ezShokkoh");
-	private static List<String> activeList = new ArrayList<>(FALLBACK_LIST);
+	/**
+	 * Written by {@link #reload()} on a background task and read by the server thread, so it is
+	 * volatile - a plain reference could be observed half-published (or never updated) forever.
+	 * The list itself is never mutated after publication.
+	 */
+	private static volatile List<String> activeList = new ArrayList<>(FALLBACK_LIST);
 
 	public static void reload() {
 		LogUtil.info(Env.SERVER, "Fetching remote whitelist from GitHub...");
@@ -34,7 +39,7 @@ public class BetaWhitelist {
 				}
 				in.close();
 				if (!downloadedList.isEmpty()) {
-					activeList = downloadedList;
+					activeList = List.copyOf(downloadedList);
 					LogUtil.info(Env.SERVER, "Whitelist updated! Loaded {} users.", activeList.size());
 				}
 			} catch (Exception e) {
@@ -48,8 +53,9 @@ public class BetaWhitelist {
 	}
 
 	public static List<String> getSkinCandidates() {
-		List<String> candidates = new ArrayList<>(activeList.size());
-		for (String name : activeList) if (!name.equalsIgnoreCase(DEV_USERNAME)) candidates.add(name);
+		List<String> active = activeList;
+		List<String> candidates = new ArrayList<>(active.size());
+		for (String name : active) if (!name.equalsIgnoreCase(DEV_USERNAME)) candidates.add(name);
 		return candidates;
 	}
 

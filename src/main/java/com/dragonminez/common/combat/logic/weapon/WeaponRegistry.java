@@ -26,6 +26,7 @@ import java.io.StringReader;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -34,13 +35,32 @@ import java.util.Map;
 import java.util.Set;
 
 public class WeaponRegistry {
-    public static Map<ResourceLocation, WeaponAttributes> registrations = new HashMap<>();
-    public static Map<ResourceLocation, AttributesContainer> containers = new HashMap<>();
-    public static final Set<String> VALID_ANIMATIONS = new HashSet<>();
+    /**
+     * Published as whole immutable snapshots: these are read from the render thread (tooltip,
+     * held-item layer) while {@code loadAttributes} rewrites them on the server thread during
+     * {@code /reload}, and in singleplayer that is three threads over one HashMap.
+     */
+    public static volatile Map<ResourceLocation, WeaponAttributes> registrations = Collections.emptyMap();
+    public static volatile Map<ResourceLocation, AttributesContainer> containers = Collections.emptyMap();
+    /** Snapshot for the same reason; see {@link #buildAnimationCache}. */
+    public static volatile Set<String> VALID_ANIMATIONS = Collections.emptySet();
     static FriendlyByteBuf encodedRegistrations = new FriendlyByteBuf(Unpooled.buffer());
 
     public static void register(ResourceLocation itemId, WeaponAttributes attributes) {
-        registrations.put(itemId, attributes);
+        Map<ResourceLocation, WeaponAttributes> copy = new HashMap<>(registrations);
+        copy.put(itemId, attributes);
+        registrations = Collections.unmodifiableMap(copy);
+    }
+
+    private static void putContainer(ResourceLocation itemId, AttributesContainer container) {
+        Map<ResourceLocation, AttributesContainer> copy = new HashMap<>(containers);
+        copy.put(itemId, container);
+        containers = Collections.unmodifiableMap(copy);
+    }
+
+    private static void clearSnapshots() {
+        registrations = Collections.emptyMap();
+        containers = Collections.emptyMap();
     }
 
     public static WeaponAttributes getAttributes(ItemStack itemStack) {
@@ -109,7 +129,7 @@ public class WeaponRegistry {
     }
 
     public static void buildAnimationCache(ResourceManager resourceManager) {
-        VALID_ANIMATIONS.clear();
+        Set<String> animations = new HashSet<>();
         var resources = resourceManager.listResources("animations", id -> id.getPath().endsWith(".json"));
 
         for (var entry : resources.entrySet()) {
@@ -118,21 +138,23 @@ public class WeaponRegistry {
                 JsonObject root = JsonParser.parseString(jsonContent).getAsJsonObject();
 
                 if (root.has("animations")) {
-                    JsonObject animations = root.getAsJsonObject("animations");
-                    for (String animName : animations.keySet()) VALID_ANIMATIONS.add(animName);
+                    JsonObject animationsObject = root.getAsJsonObject("animations");
+                    for (String animName : animationsObject.keySet()) animations.add(animName);
                 }
             } catch (Exception e) {
                 LogUtil.error(Env.COMMON, "Failed to cache animations from: " + entry.getKey(), e);
             }
         }
+        // One assignment at the end: readers iterating the old snapshot mid-reload used to hit
+        // ConcurrentModificationException instead of just seeing slightly stale data.
+        VALID_ANIMATIONS = Collections.unmodifiableSet(animations);
         LogUtil.info(Env.COMMON, "Cached " + VALID_ANIMATIONS.size() + " valid animations for fuzzy matching.");
     }
 
     public static void loadAttributes(ResourceManager resourceManager) {
         buildAnimationCache(resourceManager);
 
-        containers.clear();
-        registrations.clear();
+        clearSnapshots();
 
         var resources = resourceManager.listResources("weapon_attributes", id -> id.getPath().endsWith(".json"));
         for (var entry : resources.entrySet()) {
@@ -162,7 +184,7 @@ public class WeaponRegistry {
                 if (container != null) {
                     var rawPath = id.getPath().substring("weapon_attributes/".length(), id.getPath().length() - ".json".length());
                     var itemId = parseId(id.getNamespace() + ":" + rawPath);
-                    if (itemId != null) containers.put(itemId, container);
+                    if (itemId != null) putContainer(itemId, container);
                 }
             } catch (Exception e) {
                 LogUtil.error(Env.COMMON, "Failed to load weapon attributes from: " + id, e);
@@ -248,7 +270,7 @@ public class WeaponRegistry {
         Map<ResourceLocation, WeaponAttributes> newRegistrations = new HashMap<>();
 
         readRegistrations.forEach((key, value) -> newRegistrations.put(ResourceLocation.parse(key), value));
-        registrations = newRegistrations;
+        registrations = Collections.unmodifiableMap(newRegistrations);
     }
 
     public static FriendlyByteBuf getEncodedRegistry() {

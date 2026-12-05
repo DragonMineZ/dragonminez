@@ -62,13 +62,18 @@ public class ConfigManager {
 	private static final String[] DEFAULT_RACES = {"human", "saiyan", "namekian", "frostdemon", "bioandroid", "majin", "glind"};
 	private static final Set<String> RACES_WITH_GENDER = new HashSet<>(Arrays.asList("human", "saiyan", "majin", "glind"));
 
-	private static final Map<String, RaceStatsConfig> RACE_STATS = new HashMap<>();
-	private static final Map<String, RaceCharacterConfig> RACE_CHARACTER = new HashMap<>();
-	private static final Map<String, Map<String, FormConfig>> RACE_FORMS = new HashMap<>();
+	/**
+	 * Config tables are rebuilt by {@link #reload()} on the server thread while client code
+	 * (and the texture/form lookups) reads them, so they are published as whole immutable
+	 * snapshots rather than mutated in place - see getAllRaceStats and friends.
+	 */
+	private static volatile Map<String, RaceStatsConfig> RACE_STATS = Collections.emptyMap();
+	private static volatile Map<String, RaceCharacterConfig> RACE_CHARACTER = Collections.emptyMap();
+	private static volatile Map<String, Map<String, FormConfig>> RACE_FORMS = Collections.emptyMap();
 	private static final List<String> LOADED_RACES = new ArrayList<>();
 	private static final List<String> CACHED_CONFIG_FILES = new ArrayList<>();
 
-	private static Map<String, FormConfig> STACK_FORMS = new HashMap<>();
+	private static volatile Map<String, FormConfig> STACK_FORMS = Collections.emptyMap();
 	private static final Map<String, RaidDefinition> RAIDS = new LinkedHashMap<>();
 	private static final Map<String, TournamentDefinition> TOURNAMENTS = new LinkedHashMap<>();
 	public static final String SYNC_END_MARKER = "__end__";
@@ -126,17 +131,66 @@ public class ConfigManager {
 		}
 	}
 
+	// --- copy-on-write publication -------------------------------------------------
+	// Each write builds a fresh map and publishes it with one volatile write, so a reader
+	// iterating the previous snapshot during a reload sees a consistent (if slightly stale)
+	// table instead of a ConcurrentModificationException.
+
+	private static void putRaceStats(String race, RaceStatsConfig stats) {
+		Map<String, RaceStatsConfig> copy = new HashMap<>(RACE_STATS);
+		copy.put(race, stats);
+		RACE_STATS = Collections.unmodifiableMap(copy);
+	}
+
+	private static void putRaceCharacter(String race, RaceCharacterConfig character) {
+		Map<String, RaceCharacterConfig> copy = new HashMap<>(RACE_CHARACTER);
+		copy.put(race, character);
+		RACE_CHARACTER = Collections.unmodifiableMap(copy);
+	}
+
+	/** Replaces a whole race's form table; the load paths build it locally first. */
+	private static void putRaceForms(String race, Map<String, FormConfig> raceForms) {
+		Map<String, Map<String, FormConfig>> copy = new HashMap<>(RACE_FORMS);
+		// Copy rather than wrap: the caller keeps a reference to raceForms while building it, and
+		// a published view over a map that later mutates would be exactly the race we are removing.
+		copy.put(race, Collections.unmodifiableMap(new HashMap<>(raceForms)));
+		RACE_FORMS = Collections.unmodifiableMap(copy);
+	}
+
+	/** Adds a single form without mutating a table that may already be published. */
+	private static void putRaceForm(String race, String group, FormConfig form) {
+		Map<String, Map<String, FormConfig>> copy = new HashMap<>(RACE_FORMS);
+		Map<String, FormConfig> raceForms = new HashMap<>(copy.getOrDefault(race, Collections.emptyMap()));
+		raceForms.put(group, form);
+		copy.put(race, Collections.unmodifiableMap(raceForms));
+		RACE_FORMS = Collections.unmodifiableMap(copy);
+	}
+
+	private static void putStackForm(String group, FormConfig form) {
+		Map<String, FormConfig> copy = new HashMap<>(STACK_FORMS);
+		copy.put(group, form);
+		STACK_FORMS = Collections.unmodifiableMap(copy);
+	}
+
+	private static void clearRaceSnapshots() {
+		RACE_STATS = Collections.emptyMap();
+		RACE_CHARACTER = Collections.emptyMap();
+		RACE_FORMS = Collections.emptyMap();
+	}
+
+	private static void clearStackFormSnapshot() {
+		STACK_FORMS = Collections.emptyMap();
+	}
+
 	public static void reload() {
 		LogUtil.info(Env.COMMON, "Reloading DragonMineZ configuration system...");
 		invalidateSyncPayloads();
 		JsonLoadReport.clear("config");
 
 		try {
-			RACE_STATS.clear();
-			RACE_CHARACTER.clear();
-			RACE_FORMS.clear();
+			clearRaceSnapshots();
 			LOADED_RACES.clear();
-			STACK_FORMS.clear();
+			clearStackFormSnapshot();
 			CACHED_CONFIG_FILES.clear();
 			AnimationCache.clear();
 
@@ -788,9 +842,9 @@ public class ConfigManager {
 			userDiskForms.forEach(raceForms::putIfAbsent);
 		}
 
-		RACE_FORMS.put(raceName.toLowerCase(), raceForms);
-		RACE_CHARACTER.put(raceName.toLowerCase(), characterConfig);
-		RACE_STATS.put(raceName.toLowerCase(), statsConfig);
+		putRaceForms(raceName.toLowerCase(), raceForms);
+		putRaceCharacter(raceName.toLowerCase(), characterConfig);
+		putRaceStats(raceName.toLowerCase(), statsConfig);
 		LOADED_RACES.add(raceName);
 	}
 
@@ -828,7 +882,7 @@ public class ConfigManager {
 			finalStackForms.putAll(userDiskForms);
 		}
 
-		STACK_FORMS = finalStackForms;
+		STACK_FORMS = Collections.unmodifiableMap(finalStackForms);
 	}
 
 	private static EntitiesConfig createDefaultEntitiesConfig() {
@@ -870,9 +924,7 @@ public class ConfigManager {
 	}
 
 	private static void loadAllRaces() throws IOException {
-		RACE_STATS.clear();
-		RACE_CHARACTER.clear();
-		RACE_FORMS.clear();
+		clearRaceSnapshots();
 		LOADED_RACES.clear();
 
 		for (String raceName : DEFAULT_RACES) createOrLoadRace(raceName, true);
@@ -1504,17 +1556,16 @@ public class ConfigManager {
 			String[] parts = configFilePath.split("/");
 			String raceName = parts[1];
 			if (parts[2].equals("stats")) {
-				RACE_STATS.put(raceName.toLowerCase(), LOADER.loadConfig(path, RaceStatsConfig.class));
+				putRaceStats(raceName.toLowerCase(), LOADER.loadConfig(path, RaceStatsConfig.class));
 			} else if (parts[2].equals("character")) {
-				RACE_CHARACTER.put(raceName.toLowerCase(), LOADER.loadConfig(path, RaceCharacterConfig.class));
+				putRaceCharacter(raceName.toLowerCase(), LOADER.loadConfig(path, RaceCharacterConfig.class));
 			} else if (parts[2].equals("forms")) {
 				FormConfig formConfig = LOADER.loadConfig(path, FormConfig.class);
-				RACE_FORMS.computeIfAbsent(raceName.toLowerCase(), k -> new HashMap<>())
-						.put(formGroupKey(formConfig, parts[3]), formConfig);
+				putRaceForm(raceName.toLowerCase(), formGroupKey(formConfig, parts[3]), formConfig);
 			}
 		} else if (configFilePath.startsWith("forms/")) {
 			FormConfig formConfig = LOADER.loadConfig(path, FormConfig.class);
-			STACK_FORMS.put(formGroupKey(formConfig, configFilePath.split("/")[1]), formConfig);
+			putStackForm(formGroupKey(formConfig, configFilePath.split("/")[1]), formConfig);
 		}
 	}
 

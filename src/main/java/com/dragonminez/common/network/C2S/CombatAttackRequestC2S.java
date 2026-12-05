@@ -8,6 +8,7 @@ import com.dragonminez.common.combat.logic.player.MeleeWindupTracker;
 import com.dragonminez.common.combat.logic.player.PlayerAttackHelper;
 import com.dragonminez.common.combat.logic.player.PlayerAttackProperties;
 import com.dragonminez.common.combat.logic.player.TargetHelper;
+import com.dragonminez.common.combat.logic.player.TransientAttributeScope;
 import com.dragonminez.common.combat.weapon.WeaponAttributes;
 import com.dragonminez.common.training.MinigameSessionManager;
 import lombok.Getter;
@@ -133,81 +134,78 @@ public class CombatAttackRequestC2S {
 			if (requestedHand != null && requestedHand.attack() != hand.attack()) reachAttacks.add(requestedHand.attack());
 			List<MeleeTargetValidator.Aim> aims = MeleeTargetValidator.candidateAims(player, request.getArrivalPitch(), request.getArrivalYaw());
 
-			if (hand.isOffHand()) PlayerAttackHelper.setAttributesForOffHandAttack(player, true);
-
-			Multimap<Attribute, AttributeModifier> comboAttributes = null;
-
-			if (hand.attack().damageMultiplier() != 1.0) {
-				comboAttributes = HashMultimap.create();
-				double baseDamage = player.getAttributeValue(Attributes.ATTACK_DAMAGE);
-				double extraDamage = (baseDamage * hand.attack().damageMultiplier()) - baseDamage;
-				comboAttributes.put(Attributes.ATTACK_DAMAGE, new AttributeModifier(UUID.randomUUID(), "Combo damage multiplier", extraDamage, AttributeModifier.Operation.ADDITION));
-				player.getAttributes().addTransientAttributeModifiers(comboAttributes);
+			TransientAttributeScope scope = new TransientAttributeScope(player.getAttributes());
+			scope.onRestore(() -> player.getPersistentData().remove("dmz_first_hit"));
+			scope.onRestore(player::resetLastActionTime);
+			if (hand.isOffHand()) {
+				PlayerAttackHelper.setAttributesForOffHandAttack(player, true);
+				scope.onRestore(() -> PlayerAttackHelper.setAttributesForOffHandAttack(player, false));
 			}
+			scope.onRestore(() -> ((PlayerAttackProperties) player).setComboCount(-1));
 
-			Multimap<Attribute, AttributeModifier> dualWieldingAttributes = null;
-			float dualWieldingMultiplier = PlayerAttackHelper.getDualWieldingAttackDamageMultiplier(player, hand);
+			scope.run(() -> {
+				Multimap<Attribute, AttributeModifier> comboAttributes = null;
 
-			if (dualWieldingMultiplier != 1.0F) {
-				dualWieldingAttributes = HashMultimap.create();
-				double baseDamage = player.getAttributeValue(Attributes.ATTACK_DAMAGE);
-				double extraDamage = (baseDamage * dualWieldingMultiplier) - baseDamage;
-				dualWieldingAttributes.put(Attributes.ATTACK_DAMAGE, new AttributeModifier(UUID.randomUUID(), "Dual wielding damage multiplier", extraDamage, AttributeModifier.Operation.ADDITION));
-				player.getAttributes().addTransientAttributeModifiers(dualWieldingAttributes);
-			}
+				if (hand.attack().damageMultiplier() != 1.0) {
+					comboAttributes = HashMultimap.create();
+					double baseDamage = player.getAttributeValue(Attributes.ATTACK_DAMAGE);
+					double extraDamage = (baseDamage * hand.attack().damageMultiplier()) - baseDamage;
+					comboAttributes.put(Attributes.ATTACK_DAMAGE, new AttributeModifier(UUID.randomUUID(), "Combo damage multiplier", extraDamage, AttributeModifier.Operation.ADDITION));
+					scope.apply(comboAttributes);
+				}
 
-			Multimap<Attribute, AttributeModifier> sweepingModifiers = HashMultimap.create();
-			int sweepingLevel = EnchantmentHelper.getItemEnchantmentLevel(Enchantments.SWEEPING_EDGE, hand.itemStack());
-			if (sweepingLevel > 0) {
-				sweepingModifiers.put(Attributes.ATTACK_SPEED, new AttributeModifier(SWEEPING_MODIFIER_UUID, "Disable sweeping during attack", -100.0, AttributeModifier.Operation.ADDITION));
-				player.getAttributes().addTransientAttributeModifiers(sweepingModifiers);
-			}
+				Multimap<Attribute, AttributeModifier> dualWieldingAttributes = null;
+				float dualWieldingMultiplier = PlayerAttackHelper.getDualWieldingAttackDamageMultiplier(player, hand);
 
-			boolean firstHit = true;
-			Set<Entity> struckOwners = new HashSet<>();
-			for (int id : entityIds) {
-				Entity entity = TargetHelper.getEntityOrPart(player.level(), id);
-				if (entity == null) continue;
-				Entity owner = TargetHelper.resolveHittable(entity);
-				if (struckOwners.contains(owner)) continue;
+				if (dualWieldingMultiplier != 1.0F) {
+					dualWieldingAttributes = HashMultimap.create();
+					double baseDamage = player.getAttributeValue(Attributes.ATTACK_DAMAGE);
+					double extraDamage = (baseDamage * dualWieldingMultiplier) - baseDamage;
+					dualWieldingAttributes.put(Attributes.ATTACK_DAMAGE, new AttributeModifier(UUID.randomUUID(), "Dual wielding damage multiplier", extraDamage, AttributeModifier.Operation.ADDITION));
+					scope.apply(dualWieldingAttributes);
+				}
 
-				if (!TargetHelper.isAttackableMount(entity) && player.getVehicle() == entity) continue;
+				Multimap<Attribute, AttributeModifier> sweepingModifiers = HashMultimap.create();
+				int sweepingLevel = EnchantmentHelper.getItemEnchantmentLevel(Enchantments.SWEEPING_EDGE, hand.itemStack());
+				if (sweepingLevel > 0) {
+					sweepingModifiers.put(Attributes.ATTACK_SPEED, new AttributeModifier(SWEEPING_MODIFIER_UUID, "Disable sweeping during attack", -100.0, AttributeModifier.Operation.ADDITION));
+					scope.apply(sweepingModifiers);
+				}
 
-				double maxRange = PlayerAttackHelper.getEffectiveAttackRange(player, hand.attributes().attackRange());
-				TargetHelper.Relation relation = TargetHelper.getRelation(player, entity);
-				if (!TargetHelper.canAttack(player, entity, maxRange + 4.0D, aims)) continue;
+				boolean firstHit = true;
+				Set<Entity> struckOwners = new HashSet<>();
+				for (int id : entityIds) {
+					Entity entity = TargetHelper.getEntityOrPart(player.level(), id);
+					if (entity == null) continue;
+					Entity owner = TargetHelper.resolveHittable(entity);
+					if (struckOwners.contains(owner)) continue;
 
-				if (player.distanceToSqr(entity) <= (maxRange * maxRange) + 16.0
-						&& MeleeTargetValidator.canHit(player, entity, reachAttacks, maxRange, aims)) {
-					struckOwners.add(owner);
+					if (!TargetHelper.isAttackableMount(entity) && player.getVehicle() == entity) continue;
 
-					if (firstHit) {
-						player.getPersistentData().putBoolean("dmz_first_hit", true);
-						firstHit = false;
-					} else {
-						player.getPersistentData().putBoolean("dmz_first_hit", false);
+					double maxRange = PlayerAttackHelper.getEffectiveAttackRange(player, hand.attributes().attackRange());
+					TargetHelper.Relation relation = TargetHelper.getRelation(player, entity);
+					if (!TargetHelper.canAttack(player, entity, maxRange + 4.0D, aims)) continue;
+
+					if (player.distanceToSqr(entity) <= (maxRange * maxRange) + 16.0
+							&& MeleeTargetValidator.canHit(player, entity, reachAttacks, maxRange, aims)) {
+						struckOwners.add(owner);
+
+						if (firstHit) {
+							player.getPersistentData().putBoolean("dmz_first_hit", true);
+							firstHit = false;
+						} else {
+							player.getPersistentData().putBoolean("dmz_first_hit", false);
+						}
+
+						TargetHelper.onSuccessfulAttack(player, entity, relation);
+						TargetHelper.attackApproved(player, entity);
 					}
 
-					TargetHelper.onSuccessfulAttack(player, entity, relation);
-					TargetHelper.attackApproved(player, entity);
+					if (entity instanceof LivingEntity livingEntity) {
+						((ConfigurableKnockback) livingEntity).setKnockbackMultiplier(1F);
+					}
 				}
-
-				if (entity instanceof LivingEntity livingEntity) {
-					((ConfigurableKnockback) livingEntity).setKnockbackMultiplier(1F);
-				}
-			}
-
-			player.getPersistentData().remove("dmz_first_hit");
-			player.resetLastActionTime();
-
-			if (comboAttributes != null) player.getAttributes().removeAttributeModifiers(comboAttributes);
-			if (dualWieldingAttributes != null) player.getAttributes().removeAttributeModifiers(dualWieldingAttributes);
-			if (hand.isOffHand()) PlayerAttackHelper.setAttributesForOffHandAttack(player, false);
-			if (!sweepingModifiers.isEmpty()) {
-				player.getAttributes().removeAttributeModifiers(sweepingModifiers);
-			}
-
-			((PlayerAttackProperties) player).setComboCount(-1);
+			});
 		});
 	}
 }

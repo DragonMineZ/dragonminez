@@ -7,7 +7,6 @@ import com.dragonminez.common.init.MainDamageTypes;
 import com.dragonminez.common.init.entities.worldboss.AllWorldBossesEntity;
 import com.dragonminez.common.init.entities.worldboss.GeteStarEntities;
 import com.dragonminez.common.init.entities.worldboss.WorldBossEntity;
-import com.dragonminez.common.passives.PassiveEventHandler;
 import com.dragonminez.common.stats.StatsCapability;
 import com.dragonminez.common.stats.StatsData;
 import com.dragonminez.common.stats.StatsProvider;
@@ -63,7 +62,7 @@ public final class WorldBossCombatEvents {
 	public static void onHeal(LivingHealEvent event) {
 		if (event.getAmount() <= 0.0F) return;
 		if (!(event.getEntity() instanceof ServerPlayer target)) return;
-		if (HealContext.isSystemHeal() || PassiveEventHandler.suppressHealingBonus) return;
+		if (HealContext.isSystemHeal() || HealContext.isPassiveHealingBonusSuppressed()) return;
 
 		WorldBossSession session = WorldBossManager.activeFor(target);
 		if (session == null) return;
