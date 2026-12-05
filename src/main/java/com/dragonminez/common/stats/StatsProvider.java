@@ -1,5 +1,7 @@
 package com.dragonminez.common.stats;
 
+import com.dragonminez.Env;
+import com.dragonminez.LogUtil;
 import com.dragonminez.Reference;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
@@ -51,7 +53,10 @@ public class StatsProvider implements ICapabilityProvider, INBTSerializable<Comp
 		try {
 			data.load(nbt);
 		} catch (ClassNotFoundException e) {
-			throw new RuntimeException(e);
+			// Contain it at the boundary: the load already applied what it could and the missing
+			// section keeps its defaults, so rethrowing as a RuntimeException only widened one
+			// bad field into a total player-record failure.
+			LogUtil.error(Env.COMMON, "Player data contained unloadable quest sections: {}", e.getMessage());
 		}
 	}
 }

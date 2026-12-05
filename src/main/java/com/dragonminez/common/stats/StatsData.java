@@ -1,5 +1,7 @@
 package com.dragonminez.common.stats;
 
+import com.dragonminez.Env;
+import com.dragonminez.LogUtil;
 import com.dragonminez.client.render.shader.ClientGravityState;
 import com.dragonminez.common.hair.HairStyleSlot;
 import com.dragonminez.common.config.CombatConfig;
@@ -1984,8 +1986,10 @@ public class StatsData {
 		if (nbt.contains("SecondaryStatEffects")) secondaryStatEffects.load(nbt.getCompound("SecondaryStatEffects"));
 		else if (fullPayload) secondaryStatEffects.clear();
 		if (nbt.contains("PlayerQuestData")) playerQuestData.deserializeNBT(nbt.getCompound("PlayerQuestData"));
-		else if (fullPayload) throw new ClassNotFoundException("PlayerQuestData not found in NBT. This is required for quest progression to work correctly. " +
-				"Please update the mod or re-generate your config files.");
+		// Missing quest data is loud but non-fatal: the throw that lived here aborted the whole
+		// capability load (every section after it was dropped) and escaped as a RuntimeException
+		// from the provider on player load and client sync alike.
+		else if (fullPayload) LogUtil.warn(Env.COMMON, "PlayerQuestData missing from a full payload; quest data keeps its defaults and the rest of the save loads normally.");
 		if (nbt.contains("BonusStats")) bonusStats.load(nbt.getCompound("BonusStats"));
 		if (nbt.contains("Techniques")) techniques.load(nbt.getCompound("Techniques"));
 		if (nbt.contains("DynamicGrowth")) dynamicGrowth.load(nbt.getCompound("DynamicGrowth"));

@@ -44,6 +44,9 @@ public class TrainingAnimationC2S {
 				NetworkHandler.sendToTrackingEntityAndSelf(
 						new TriggerAnimationS2C(player.getUUID(), TriggerAnimationS2C.AnimationType.KI_ANIMATION, 1, -1, animation), player);
 			} else {
+				// Same gap as the active branch above: the stop packet had no limiter, so it
+				// was an unthrottled broadcast to every tracking player.
+				if (!PacketRateLimiter.allow(player.getUUID(), "training_animation", player.level().getGameTime(), 10L)) return;
 				NetworkHandler.sendToTrackingEntityAndSelf(
 						new TriggerAnimationS2C(player.getUUID(), TriggerAnimationS2C.AnimationType.KI_ANIMATION_STOP, 0, -1, ""), player);
 			}

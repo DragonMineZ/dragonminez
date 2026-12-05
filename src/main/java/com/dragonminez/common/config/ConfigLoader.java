@@ -12,8 +12,10 @@ import lombok.AllArgsConstructor;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
@@ -43,8 +45,29 @@ public class ConfigLoader {
 	}
 
 	public void saveConfig(Path path, Object config) throws IOException {
-		String jsonContent = gson.toJson(config);
-		Files.writeString(path, jsonContent, StandardCharsets.UTF_8);
+		writeAtomic(path, gson.toJson(config));
+	}
+
+	/**
+	 * Temp-then-move: the old truncate-then-write left a crash-truncated file that
+	 * loadAndValidate then reported as malformed on every load, forever. Same pattern as
+	 * QuestUpgrader.writeJson.
+	 */
+	public static void writeAtomic(Path path, String content) throws IOException {
+		Path absolute = path.toAbsolutePath();
+		Path dir = absolute.getParent();
+		Files.createDirectories(dir);
+		Path temp = Files.createTempFile(dir, absolute.getFileName().toString() + ".", ".tmp");
+		try {
+			Files.writeString(temp, content, StandardCharsets.UTF_8);
+			try {
+				Files.move(temp, absolute, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			} catch (AtomicMoveNotSupportedException e) {
+				Files.move(temp, absolute, StandardCopyOption.REPLACE_EXISTING);
+			}
+		} finally {
+			Files.deleteIfExists(temp);
+		}
 	}
 
 	public Map<String, FormConfig> loadRaceForms(String raceName, Path formsPath) throws IOException {

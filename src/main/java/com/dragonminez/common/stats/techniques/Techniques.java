@@ -6,6 +6,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.util.Mth;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -330,7 +331,9 @@ public class Techniques {
 	}
 
 	public void load(CompoundTag tag) {
-		this.selectedSlot = tag.getInt("SelectedSlot");
+		// Clamped the way selectSlot() already validates the interactive path: an out-of-range
+		// stored index used to escape as an array index in getSelectedTechnique().
+		this.selectedSlot = Mth.clamp(tag.getInt("SelectedSlot"), 0, SLOT_COUNT - 1);
 		this.chargingTechniqueId = tag.getString("ChargingTechniqueId");
 		this.techniqueChargePercent = Math.max(0.0f, Math.min(200.0f, tag.getFloat(CHARGE_PERCENT_KEY)));
 		this.techniqueCharging = tag.getBoolean(CHARGING_KEY);

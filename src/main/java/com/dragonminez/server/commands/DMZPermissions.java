@@ -123,6 +123,8 @@ public class DMZPermissions {
 	// Mastery
 	public static final PermissionNode<Boolean> MASTERY_SET = register("dmzmastery.set", "Allows setting transformation mastery.", (player, uuid, context) -> false);
 	public static final PermissionNode<Boolean> MASTERY_ADD = register("dmzmastery.add", "Allows adding transformation mastery.", (player, uuid, context) -> false);
+	public static final PermissionNode<Boolean> MASTERY_SET_OTHERS = register("dmzmastery.set.others", "Allows setting transformation mastery of other players.", (player, uuid, context) -> false);
+	public static final PermissionNode<Boolean> MASTERY_ADD_OTHERS = register("dmzmastery.add.others", "Allows adding transformation mastery of other players.", (player, uuid, context) -> false);
 
 	// Reload
 	public static final PermissionNode<Boolean> RELOAD = register("dmz.reload", "Allows reloading server configurations.", (player, uuid, context) -> false);

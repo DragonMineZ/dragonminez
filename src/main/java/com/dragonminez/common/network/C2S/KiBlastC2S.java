@@ -4,6 +4,7 @@ import com.dragonminez.common.config.ConfigManager;
 import com.dragonminez.common.init.MainEffects;
 import com.dragonminez.common.init.entities.ki.KiBlastEntity;
 import com.dragonminez.common.network.NetworkHandler;
+import com.dragonminez.common.network.PacketRateLimiter;
 import com.dragonminez.common.network.S2C.StatsSyncS2C;
 import com.dragonminez.common.network.S2C.TriggerAnimationS2C;
 import com.dragonminez.common.stats.StatsData;
@@ -120,6 +121,10 @@ public class KiBlastC2S {
 					NetworkHandler.sendToTrackingEntityAndSelf(new StatsSyncS2C(player), player);
 				});
 			} else if (!ACTIVE_VOLLEYS.containsKey(player.getUUID())) {
+				// The stop packet carries no state and no cooldown of its own, so an unthrottled
+				// client could broadcast an animation packet to every tracking player at packet
+				// rate. 10 ticks is below any legitimate stop cadence but caps the amplification.
+				if (!PacketRateLimiter.allow(player.getUUID(), "ki_blast_stop", player.level().getGameTime(), 10L)) return;
 				NetworkHandler.sendToTrackingEntityAndSelf(new TriggerAnimationS2C(player.getUUID(), TriggerAnimationS2C.AnimationType.KI_BLAST_SHOT, 1, player.getId()), player);
 			}
 		});
