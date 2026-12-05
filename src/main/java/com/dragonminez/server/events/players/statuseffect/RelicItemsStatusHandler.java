@@ -5,7 +5,7 @@ import com.dragonminez.common.config.ConfigManager;
 import com.dragonminez.common.init.MainDamageTypes;
 import com.dragonminez.common.init.MainItems;
 import com.dragonminez.common.network.NetworkHandler;
-import com.dragonminez.common.network.S2C.ResourceSyncS2C;
+import com.dragonminez.common.network.StatsDeltaSync;
 import com.dragonminez.common.network.S2C.StatsSyncS2C;
 import com.dragonminez.common.stats.StatsData;
 import com.dragonminez.common.util.CuriosUtil;
@@ -83,7 +83,12 @@ public class RelicItemsStatusHandler implements IStatusEffectHandler {
 			data.getResources().removeAlignment(1);
 		}
 
-		NetworkHandler.sendToTrackingEntityAndSelf(new ResourceSyncS2C(player), player);
+		// The delta sync already carries Resources and Status to self and every tracker, and
+		// only when they actually changed (issue #72): this was an unconditional ~2-4 KB
+		// full-state packet per second per demon-eye wearer. Deliberately the no-argument
+		// form - passing "Resources"/"Status" as *forced* groups would make diff() include
+		// them unconditionally, which is worse than the packet this replaces.
+		StatsDeltaSync.markDirty(player);
 	}
 
 	private static void growDemonEye(ServerPlayer player, StatsData data) {

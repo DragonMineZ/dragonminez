@@ -3,6 +3,7 @@ package com.dragonminez.common.stats.character;
 import net.minecraft.nbt.CompoundTag;
 
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
 
@@ -93,9 +94,21 @@ public class Cooldowns {
 		cooldowns.keySet().removeIf(key -> !keptKeys.contains(key) && !key.endsWith(keptSuffix));
 	}
 
+    /**
+     * One pass instead of two, with an empty-map early-out: the previous
+     * {@code replaceAll} + {@code removeIf} walked the whole map twice and re-boxed every
+     * value on the way. This runs 20x/s per player, and most players have nothing ticking
+     * at all (issue #65).
+     */
     public void tick() {
-        cooldowns.replaceAll((key, value) -> Math.max(0, value - 1));
-        cooldowns.entrySet().removeIf(entry -> entry.getValue() <= 0);
+        if (cooldowns.isEmpty()) return;
+        Iterator<Map.Entry<String, Integer>> iterator = cooldowns.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Map.Entry<String, Integer> entry = iterator.next();
+            int remaining = entry.getValue() - 1;
+            if (remaining <= 0) iterator.remove();
+            else entry.setValue(remaining);
+        }
     }
 
     public CompoundTag save() {
