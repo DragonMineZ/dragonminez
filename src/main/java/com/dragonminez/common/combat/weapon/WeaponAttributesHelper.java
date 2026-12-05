@@ -1,13 +1,18 @@
 package com.dragonminez.common.combat.weapon;
 
+import com.dragonminez.Env;
+import com.dragonminez.LogUtil;
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
 import com.google.gson.stream.JsonReader;
 import net.minecraft.world.item.ItemStack;
+import net.minecraftforge.registries.ForgeRegistries;
 
 import java.io.Reader;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class WeaponAttributesHelper {
 
@@ -48,13 +53,33 @@ public class WeaponAttributesHelper {
 
     private static final String nbtTag = "dragonminez_weapon_attributes";
 
+    /**
+     * One warn per item type: this runs per tick from the damage and tooltip paths, so an
+     * unguarded parse used to turn every swing with a malformed stack into an exception
+     * escaping the Forge hurt event (#15). The tag has no in-mod writer, so it only ever
+     * carries externally-supplied NBT.
+     */
+    private static final Set<String> PARSE_FAILURES_LOGGED = ConcurrentHashMap.newKeySet();
+
     public static AttributesContainer getContainerFromNBT(ItemStack itemStack) {
         var tag = itemStack.getTag();
         if (!itemStack.isEmpty() && tag != null && tag.contains(nbtTag)) {
             var json = tag.getString(nbtTag);
             if (!json.isBlank()) {
                 var gson = new Gson();
-                return gson.fromJson(json, attributesContainerFileFormat);
+                try {
+                    return gson.fromJson(json, attributesContainerFileFormat);
+                } catch (Exception e) {
+                    // Malformed NBT JSON falls through to the registry lookup instead of
+                    // aborting the damage calculation or the tooltip build.
+                    var itemId = ForgeRegistries.ITEMS.getKey(itemStack.getItem());
+                    var key = String.valueOf(itemId);
+                    if (PARSE_FAILURES_LOGGED.add(key)) {
+                        LogUtil.warn(Env.COMMON, "Ignoring malformed {} on {}: {}; falling back to the weapon registry",
+                                nbtTag, key, e.getMessage());
+                    }
+                    return null;
+                }
             }
         }
         return null;

@@ -26,6 +26,7 @@ import com.dragonminez.common.stats.StatsCapability;
 import com.dragonminez.common.stats.StatsData;
 import com.dragonminez.common.stats.StatsProvider;
 import com.dragonminez.common.stats.character.Character;
+import com.dragonminez.common.util.ResourceIdentifiers;
 import com.dragonminez.common.util.lists.SaiyanForms;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -299,9 +300,15 @@ public class DMZPlayerModel<T extends AbstractClientPlayer & GeoAnimatable> exte
         }
 
         String suffix = (customRaceGender != null && !customRaceGender.isEmpty()) ? "_" + customRaceGender : "";
-        ResourceLocation customLoc = ResourceLocation.fromNamespaceAndPath(Reference.MOD_ID, "geo/entity/races/" + modelName + suffix + ".geo.json");
+        // modelName is synced entity data: an unvalidated value could point the geo lookup
+        // anywhere in the resource namespace, and a colon or backslash made the
+        // ResourceLocation constructor throw during model resolution.
+        String geoPath = "geo/entity/races/" + modelName + suffix + ".geo.json";
+        if (ResourceIdentifiers.isValidResourceSegment(geoPath)) {
+            ResourceLocation customLoc = ResourceLocation.fromNamespaceAndPath(Reference.MOD_ID, geoPath);
+            if (fileExists(customLoc)) return customLoc;
+        }
 
-        if (fileExists(customLoc)) return customLoc;
         return isSlimSkin ? BASE_SLIM : BASE_DEFAULT;
     }
 

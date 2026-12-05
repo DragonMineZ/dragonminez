@@ -24,6 +24,7 @@ import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.server.permission.nodes.PermissionNode;
 
 import java.util.Collection;
 import java.util.LinkedHashSet;
@@ -45,38 +46,40 @@ public class MasteryCommand {
 
 	private static LiteralArgumentBuilder<CommandSourceStack> modeBranch(String mode, boolean add) {
 		var permission = add ? DMZPermissions.MASTERY_ADD : DMZPermissions.MASTERY_SET;
+		var othersPermission = add ? DMZPermissions.MASTERY_ADD_OTHERS : DMZPermissions.MASTERY_SET_OTHERS;
 
 		return Commands.literal(mode)
 				.requires(source -> DMZPermissions.hasPermission(source, permission))
 				.then(Commands.literal("current")
 						.then(Commands.literal("form")
-								.then(withTargets(Commands.argument("value", DoubleArgumentType.doubleArg()),
+								.then(withTargets(Commands.argument("value", DoubleArgumentType.doubleArg()), othersPermission,
 										(ctx, targets) -> setCurrentMastery(ctx, targets, add, false))))
 						.then(Commands.literal("stack")
-								.then(withTargets(Commands.argument("value", DoubleArgumentType.doubleArg()),
+								.then(withTargets(Commands.argument("value", DoubleArgumentType.doubleArg()), othersPermission,
 										(ctx, targets) -> setCurrentMastery(ctx, targets, add, true)))))
 				.then(Commands.literal("ALL")
 						.then(Commands.literal("form")
-								.then(withTargets(Commands.argument("value", DoubleArgumentType.doubleArg()),
+								.then(withTargets(Commands.argument("value", DoubleArgumentType.doubleArg()), othersPermission,
 										(ctx, targets) -> setAllMastery(ctx, targets, add, true, false))))
 						.then(Commands.literal("stack")
-								.then(withTargets(Commands.argument("value", DoubleArgumentType.doubleArg()),
+								.then(withTargets(Commands.argument("value", DoubleArgumentType.doubleArg()), othersPermission,
 										(ctx, targets) -> setAllMastery(ctx, targets, add, false, true))))
 						.then(Commands.literal("all")
-								.then(withTargets(Commands.argument("value", DoubleArgumentType.doubleArg()),
+								.then(withTargets(Commands.argument("value", DoubleArgumentType.doubleArg()), othersPermission,
 										(ctx, targets) -> setAllMastery(ctx, targets, add, true, true)))))
 				.then(Commands.argument("group", StringArgumentType.word())
 						.suggests(SUGGEST_GROUPS)
 						.then(Commands.argument("form", StringArgumentType.word())
 								.suggests(SUGGEST_FORMS)
-								.then(withTargets(Commands.argument("value", DoubleArgumentType.doubleArg()),
+								.then(withTargets(Commands.argument("value", DoubleArgumentType.doubleArg()), othersPermission,
 										(ctx, targets) -> setMastery(ctx, targets, add)))));
 	}
 
-	private static <T extends ArgumentBuilder<CommandSourceStack, T>> T withTargets(T node, TargetAction action) {
+	private static <T extends ArgumentBuilder<CommandSourceStack, T>> T withTargets(T node, PermissionNode<Boolean> othersPermission, TargetAction action) {
 		return node
 				.executes(ctx -> action.run(ctx, List.of(ctx.getSource().getPlayerOrException())))
 				.then(Commands.argument("targets", EntityArgument.players())
+						.requires(source -> DMZPermissions.hasPermission(source, othersPermission))
 						.executes(ctx -> action.run(ctx, EntityArgument.getPlayers(ctx, "targets"))));
 	}
 

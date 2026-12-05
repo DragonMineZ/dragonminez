@@ -362,8 +362,13 @@ public class Status {
 		this.friendlyFistEnabled = tag.getBoolean("FriendlyFistEnabled");
 		this.stunEffect = tag.getBoolean("IsStunned");
 		this.isKnockedDown = tag.getBoolean("IsKnockedDown");
-		if (tag.contains("SelectedAction")) this.selectedAction = ActionMode.values()[tag.getInt("SelectedAction")];
-		else this.selectedAction = ActionMode.FORM;
+		// Out-of-range ordinals fall back instead of taking the whole capability load down:
+		// corrupt NBT or an enum shrink across versions used to throw ArrayIndexOutOfBounds here.
+		if (tag.contains("SelectedAction")) {
+			ActionMode[] modes = ActionMode.values();
+			int ordinal = tag.getInt("SelectedAction");
+			this.selectedAction = (ordinal >= 0 && ordinal < modes.length) ? modes[ordinal] : ActionMode.FORM;
+		} else this.selectedAction = ActionMode.FORM;
 		this.kiWeaponType = tag.getString("KiWeaponType");
 		this.drainingTargetId = tag.getInt("DrainingTargetId");
 		this.isFused = tag.getBoolean("IsFused");

@@ -4,6 +4,7 @@ import com.dragonminez.Env;
 import com.dragonminez.LogUtil;
 import com.dragonminez.Reference;
 import com.dragonminez.common.util.BetaWhitelist;
+import com.dragonminez.common.util.ResourceIdentifiers;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
@@ -115,6 +116,9 @@ public final class SkinCacheManager {
     public static ResourceLocation resolveTexture(String username) {
         if (username == null || username.isEmpty()) return DefaultPlayerSkin.getDefaultSkin();
         String key = username.toLowerCase();
+        // Reject anything that is not a plain player name before it reaches the index or,
+        // via queueResolve, a file name built from it.
+        if (!ResourceIdentifiers.isValidSkinKey(key)) return DefaultPlayerSkin.getDefaultSkin();
         ResourceLocation loc = registered.get(key);
         if (loc != null) return loc;
 
@@ -181,6 +185,9 @@ public final class SkinCacheManager {
 
     private static void resolveBlocking(String username, boolean forceRecheck) {
         String key = username.toLowerCase();
+        // This key is concatenated into a cache file name below; a value carrying "..",
+        // "/" or a path separator would otherwise write outside the cache directory.
+        if (!ResourceIdentifiers.isValidSkinKey(key)) return;
         CacheEntry entry = index.get(key);
 
         if (entry != null && entry.state == State.NO_PREMIUM) return;
@@ -206,8 +213,17 @@ public final class SkinCacheManager {
         }
 
         String fileName = key + "-" + hash + ".png";
+        // Defence in depth: the hash comes from a remote URL string, so the composed name
+        // is re-checked against the cache directory before anything is written.
+        Path base = cacheDir.toAbsolutePath().normalize();
+        Path target = base.resolve(fileName).normalize();
+        if (!target.startsWith(base)) {
+            LogUtil.error(Env.CLIENT, "SkinCache: refusing to write outside the cache dir: {}", fileName);
+            putState(key, State.NO_SKIN, hash, null);
+            return;
+        }
         try {
-            Files.write(cacheDir.resolve(fileName), png);
+            Files.write(target, png);
         } catch (IOException e) {
             LogUtil.error(Env.CLIENT, "SkinCache: failed to write {}: {}", fileName, e.getMessage());
             putState(key, State.NO_SKIN, hash, null);

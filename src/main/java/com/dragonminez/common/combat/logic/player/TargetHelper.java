@@ -56,6 +56,11 @@ public class TargetHelper {
         }
 
         if (target instanceof Player targetPlayer) {
+            // Java Edition's PvP switch is the server.properties `pvp` flag, not a gamerule
+            // (1.20.1 has no RULE_PVP), and ServerPlayer.canHarmPlayer checks it first. Every
+            // DMZ-only path - ki, strikes, projectiles - applies damage without that check, so
+            // on a pvp=false server vanilla-attributed hits were rejected while ours landed.
+            if (!isPvpAllowed(attacker)) return Relation.FRIENDLY;
             if (isTournamentRival(attacker, targetPlayer)) {
                 return Relation.HOSTILE;
             }
@@ -89,6 +94,16 @@ public class TargetHelper {
             if (target instanceof Monster) return Relation.coalesce(config.getPlayerRelationToHostiles(), Relation.HOSTILE);
             return Relation.coalesce(config.getPlayerRelationToOther(), Relation.HOSTILE);
         } else return attacker.isAlliedTo(target) ? Relation.FRIENDLY : Relation.HOSTILE;
+    }
+
+    /**
+     * The vanilla gate is {@code server.properties} {@code pvp}, read through
+     * {@code MinecraftServer.isPvpAllowed()}. A null server means the client side, where the
+     * setting is unknown and the caller already runs on a copy of server state.
+     */
+    private static boolean isPvpAllowed(Entity attacker) {
+        var server = attacker.level().getServer();
+        return server == null || server.isPvpAllowed();
     }
 
     public static boolean areWorldBossAllies(Player a, Player b) {

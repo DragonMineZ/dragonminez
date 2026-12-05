@@ -7,9 +7,12 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 
 import java.lang.reflect.Method;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class WorldGuardCompat {
 	private static boolean worldGuardAvailable = false;
+	private static boolean worldGuardPresent = false;
+	private static final AtomicBoolean failureLogged = new AtomicBoolean();
 	private static IWorldGuardHandler handler = null;
 
 	public static void init() {
@@ -42,6 +45,7 @@ public class WorldGuardCompat {
 			}
 
 			if (wgClass != null) {
+				worldGuardPresent = true;
 				handler = new WorldGuardHandler(wgClass.getClassLoader());
 				handler.registerFlags();
 				worldGuardAvailable = true;
@@ -61,15 +65,17 @@ public class WorldGuardCompat {
 
 
 	public static boolean canGrief(Level level, BlockPos pos, Entity source) {
-		if (!worldGuardAvailable || handler == null) {
-			return true;
-		}
+		// Absent fails open (gamerules only), present-but-broken fails closed: this used to
+		// return true for both, so any reflection mismatch re-enabled block destruction inside
+		// protected regions while only logging per call.
+		if (!worldGuardPresent) return true;
+		if (!worldGuardAvailable || handler == null) return false;
 
 		try {
 			return handler.canGrief(level, pos, source);
 		} catch (Exception e) {
-			LogUtil.error(Env.SERVER, "Error checking WorldGuard flag at " + pos, e);
-			return true;
+			if (failureLogged.compareAndSet(false, true)) LogUtil.error(Env.SERVER, "WorldGuard grief query failed; denying griefing in regions", e);
+			return false;
 		}
 	}
 
@@ -141,7 +147,10 @@ public class WorldGuardCompat {
 
 		@Override
 		public boolean canGrief(Level level, BlockPos pos, Entity source) {
-			if (kiGriefingFlag == null) return true;
+			if (kiGriefingFlag == null) {
+				if (failureLogged.compareAndSet(false, true)) LogUtil.error(Env.SERVER, "WorldGuard is present but the ki-griefing flag is unavailable; denying griefing in regions");
+				return false;
+			}
 
 			try {
 				Method getWorldMethod = level.getClass().getMethod("getWorld");
@@ -181,11 +190,12 @@ public class WorldGuardCompat {
 				
 				return !state.equals(denyState);
 
-			} catch (NoSuchMethodException nsme) {
-				return true;
 			} catch (Exception e) {
-				LogUtil.error(Env.SERVER, "Error querying WorldGuard flag state", e);
-				return true;
+				// Present-but-failing denies: the reflection mismatch this used to swallow with a
+				// plain true silently re-enabled griefing inside protected regions. Log once -
+				// this runs per affected block.
+				if (failureLogged.compareAndSet(false, true)) LogUtil.error(Env.SERVER, "WorldGuard grief query failed; denying griefing in regions", e);
+				return false;
 			}
 		}
 

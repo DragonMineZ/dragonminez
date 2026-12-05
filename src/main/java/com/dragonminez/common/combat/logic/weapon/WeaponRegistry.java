@@ -241,14 +241,31 @@ public class WeaponRegistry {
 
     public static void decodeRegistry(String json) {
         if (ConfigManager.getCombatConfig().getWeaponRegistryLogging()) LogUtil.info(Env.COMMON, "Weapon Attribute registry received: " + json);
+        applyRegistryPayload(json);
+    }
 
-        var gson = new Gson();
-        Type mapType = new TypeToken<Map<String, WeaponAttributes>>() {}.getType();
-        Map<String, WeaponAttributes> readRegistrations = gson.fromJson(json, mapType);
-        Map<ResourceLocation, WeaponAttributes> newRegistrations = new HashMap<>();
+    /**
+     * Parse and install a registry payload. A malformed or hostile payload must not take the
+     * handler down: bad keys ({@code ResourceLocation.parse}) and bad JSON both used to escape
+     * as raw exceptions. Keeping the previous registry on failure leaves the mod playable
+     * instead of leaving weapon attributes empty for the rest of the session.
+     *
+     * <p>Separated from the logging above so the validation is testable without booting the
+     * config system (which needs FML's launcher context to resolve its paths).
+     */
+    static void applyRegistryPayload(String json) {
+        try {
+            var gson = new Gson();
+            Type mapType = new TypeToken<Map<String, WeaponAttributes>>() {}.getType();
+            Map<String, WeaponAttributes> readRegistrations = gson.fromJson(json, mapType);
+            Map<ResourceLocation, WeaponAttributes> newRegistrations = new HashMap<>();
 
-        readRegistrations.forEach((key, value) -> newRegistrations.put(ResourceLocation.parse(key), value));
-        registrations = newRegistrations;
+            if (readRegistrations == null) throw new IllegalArgumentException("registry payload parsed to null");
+            readRegistrations.forEach((key, value) -> newRegistrations.put(ResourceLocation.parse(key), value));
+            registrations = newRegistrations;
+        } catch (Exception e) {
+            LogUtil.error(Env.COMMON, "Rejected malformed Weapon Attribute registry payload; keeping the previous registry", e);
+        }
     }
 
     public static FriendlyByteBuf getEncodedRegistry() {
