@@ -203,4 +203,60 @@ class DatapackDefinitionsTest {
 
 		assertEquals(Set.of("real"), raids.keySet());
 	}
+
+	// --- forms: data/<ns>/forms/<race>/<group>.json ---------------------------
+
+	@Test
+	void formFilesSplitIntoRaceAndGroupKeys() {
+		// Uppercase is not representable here: ResourceLocation rejects any path outside
+		// [a-z0-9/._-], so a pack physically cannot ship forms/Saiyan/SSJ.json.
+		ResourceManager manager = managerOf(Map.of(
+				location("forms/saiyan/ssj.json"), "{\"groupName\":\"ssj\"}",
+				location("forms/stack/oozaru_crown.json"), "{\"groupName\":\"oozaru_crown\"}"));
+
+		DatapackDefinitions.FormPacks packs = DatapackDefinitions.readForms(manager);
+
+		assertEquals(Set.of("saiyan"), packs.byRace().keySet());
+		assertEquals(Set.of("ssj"), packs.byRace().get("saiyan").keySet());
+		assertEquals("ssj", packs.byRace().get("saiyan").get("ssj").getGroupName());
+	}
+
+	@Test
+	void stackFormsLandInTheStackLayerRatherThanARace() {
+		ResourceManager manager = managerOf(Map.of(
+				location("forms/stack/kaioken_crown.json"), "{\"groupName\":\"kaioken_crown\"}",
+				location("forms/human/oozaru.json"), "{\"groupName\":\"oozaru\"}"));
+
+		DatapackDefinitions.FormPacks packs = DatapackDefinitions.readForms(manager);
+
+		assertEquals(Set.of("kaioken_crown"), packs.stack().keySet(), "'stack' is the reserved race slot");
+		assertEquals(Set.of("human"), packs.byRace().keySet(), "a real race never becomes the stack layer");
+		assertTrue(packs.stack().containsKey("kaioken_crown"));
+		assertFalse(packs.byRace().containsKey("stack"));
+	}
+
+	@Test
+	void formFilesAtTheWrongDepthAreRejected() {
+		ResourceManager manager = managerOf(Map.of(
+				location("forms/shallow.json"), "{\"groupName\":\"shallow\"}",
+				location("forms/too/deep/nested.json"), "{\"groupName\":\"nested\"}",
+				location("forms/good/race.json"), "{\"groupName\":\"good\"}"));
+
+		DatapackDefinitions.FormPacks packs = DatapackDefinitions.readForms(manager);
+
+		// forms/<race>/<group>.json -> the race segment is the key, not the group name.
+		assertEquals(Set.of("good"), packs.byRace().keySet(), "exactly two segments are accepted");
+		assertTrue(packs.stack().isEmpty());
+	}
+
+	@Test
+	void malformedFormIsSkippedWithoutDroppingTheRest() {
+		ResourceManager manager = managerOf(Map.of(
+				location("forms/human/broken.json"), "{\"groupName\": ",
+				location("forms/human/good.json"), "{\"groupName\":\"good\"}"));
+
+		DatapackDefinitions.FormPacks packs = assertDoesNotThrow(() -> DatapackDefinitions.readForms(manager));
+
+		assertEquals(Set.of("good"), packs.byRace().get("human").keySet());
+	}
 }

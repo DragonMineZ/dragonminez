@@ -9,7 +9,9 @@ import net.minecraft.server.packs.resources.ResourceManager;
 
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -31,6 +33,9 @@ import java.util.Map;
 public final class DatapackDefinitions {
 
 	private static final Gson GSON = new Gson();
+	private static final String FORMS_FOLDER = "forms";
+	/** Reserved race slot: {@code data/<ns>/forms/stack/<group>.json} feeds the stack layer. */
+	private static final String STACK_RACE = "stack";
 
 	private DatapackDefinitions() {
 	}
@@ -60,5 +65,57 @@ public final class DatapackDefinitions {
 			}
 		}
 		return loaded;
+	}
+
+	/**
+	 * Forms nest one level deeper than raids and tournaments, mirroring the config folder:
+	 * {@code data/<namespace>/forms/<race>/<group>.json} plus
+	 * {@code data/<namespace>/forms/stack/<group>.json} for stack forms, where {@code stack}
+	 * is the reserved race slot.
+	 *
+	 * <p>Minecraft already forces datapack paths to {@code [a-z0-9/._-]}, so race and group
+	 * segments arrive lowercase; they are lowercased again to match the config loader's
+	 * {@code formGroupKey} keying exactly, so both layers address the same entry.
+	 */
+	public static FormPacks readForms(ResourceManager resourceManager) {
+		Map<String, Map<String, FormConfig>> byRace = new LinkedHashMap<>();
+		Map<String, FormConfig> stack = new LinkedHashMap<>();
+		var resources = resourceManager.listResources(FORMS_FOLDER, id -> id.getPath().endsWith(".json"));
+		for (var entry : resources.entrySet()) {
+			String path = entry.getKey().getPath();
+			String relative = path.substring(FORMS_FOLDER.length() + 1);
+			String[] segments = relative.split("/");
+			if (segments.length != 2 || segments[0].isEmpty() || segments[1].isEmpty()) {
+				LogUtil.warn(Env.COMMON, "Ignoring {}: form files must sit at data/<ns>/forms/<race>/<group>.json "
+						+ "(or .../forms/stack/<group>.json)", entry.getKey());
+				continue;
+			}
+
+			String race = segments[0].toLowerCase(Locale.ROOT);
+			String group = segments[1].substring(0, segments[1].length() - ".json".length()).toLowerCase(Locale.ROOT);
+			if (group.isEmpty()) {
+				LogUtil.warn(Env.COMMON, "Ignoring {}: empty form group name", entry.getKey());
+				continue;
+			}
+
+			try (var reader = new InputStreamReader(entry.getValue().open(), StandardCharsets.UTF_8)) {
+				FormConfig form = GSON.fromJson(reader, FormConfig.class);
+				if (form == null) continue;
+				if (STACK_RACE.equals(race)) stack.put(group, form);
+				else byRace.computeIfAbsent(race, key -> new LinkedHashMap<>()).put(group, form);
+			} catch (Exception e) {
+				LogUtil.error(Env.COMMON, "Could not read datapack form '{}': {}", entry.getKey(), e.getMessage());
+				JsonLoadReport.error("datapack", relative,
+						"Malformed JSON: " + JsonLoadReport.rootCause(e) + " - this form group was skipped");
+			}
+		}
+
+		Map<String, Map<String, FormConfig>> frozen = new LinkedHashMap<>();
+		byRace.forEach((race, groups) -> frozen.put(race, Collections.unmodifiableMap(groups)));
+		return new FormPacks(Collections.unmodifiableMap(frozen), Collections.unmodifiableMap(stack));
+	}
+
+	/** Race (or {@code stack}) to group to definition, already frozen for publication. */
+	public record FormPacks(Map<String, Map<String, FormConfig>> byRace, Map<String, FormConfig> stack) {
 	}
 }

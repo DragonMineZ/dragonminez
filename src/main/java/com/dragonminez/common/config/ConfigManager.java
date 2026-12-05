@@ -67,11 +67,22 @@ public class ConfigManager {
 
 	private static final Map<String, RaceStatsConfig> RACE_STATS = new HashMap<>();
 	private static final Map<String, RaceCharacterConfig> RACE_CHARACTER = new HashMap<>();
-	private static final Map<String, Map<String, FormConfig>> RACE_FORMS = new HashMap<>();
+	/**
+	 * Forms come from three layers: the Java defaults ({@code DefaultFormsFactory}), the
+	 * config folder, and - published by the reload listener - a datapack. The two public maps
+	 * hold the merged view; see {@link DefinitionLayers} for the precedence.
+	 */
+	private static volatile Map<String, Map<String, FormConfig>> RACE_FORMS = Collections.emptyMap();
+	private static Map<String, Map<String, FormConfig>> raceFormCodeDefaults = Collections.emptyMap();
+	private static Map<String, Map<String, FormConfig>> raceFormFileLayer = Collections.emptyMap();
+	private static volatile Map<String, Map<String, FormConfig>> formDatapackByRace = Collections.emptyMap();
 	private static final List<String> LOADED_RACES = new ArrayList<>();
 	private static final List<String> CACHED_CONFIG_FILES = new ArrayList<>();
 
-	private static Map<String, FormConfig> STACK_FORMS = new HashMap<>();
+	private static volatile Map<String, FormConfig> STACK_FORMS = Collections.emptyMap();
+	private static Map<String, FormConfig> stackFormCodeDefaults = Collections.emptyMap();
+	private static Map<String, FormConfig> stackFormFileLayer = Collections.emptyMap();
+	private static volatile Map<String, FormConfig> stackFormDatapackLayer = Collections.emptyMap();
 	/**
 	 * Raid definitions come from three layers: the Java defaults, the config folder, and (from
 	 * the reload listener) a datapack. The merged view is published as a snapshot; see
@@ -143,6 +154,74 @@ public class ConfigManager {
 		}
 	}
 
+	// --- form layers --------------------------------------------------------------
+	// Each write rebuilds the affected layer and republishes the merged view, so the config
+	// folder stays a layer rather than the source of truth, and a config reload and a
+	// datapack reload in either order keep each other's data.
+
+	/** Publishes one race's code-default and config-file layers, then re-merges. */
+	private static void putRaceFormLayers(String race, Map<String, FormConfig> codeDefaults, Map<String, FormConfig> fileLayer) {
+		Map<String, Map<String, FormConfig>> defaults = new HashMap<>(raceFormCodeDefaults);
+		Map<String, Map<String, FormConfig>> files = new HashMap<>(raceFormFileLayer);
+		defaults.put(race, Collections.unmodifiableMap(new HashMap<>(codeDefaults)));
+		files.put(race, Collections.unmodifiableMap(new HashMap<>(fileLayer)));
+		raceFormCodeDefaults = Collections.unmodifiableMap(defaults);
+		raceFormFileLayer = Collections.unmodifiableMap(files);
+		publishForms();
+	}
+
+	/** Single-group write from the config editor: file layer only, then re-merge. */
+	private static void putRaceFormFile(String race, String group, FormConfig form) {
+		Map<String, Map<String, FormConfig>> files = new HashMap<>(raceFormFileLayer);
+		Map<String, FormConfig> groups = new HashMap<>(files.getOrDefault(race, Collections.emptyMap()));
+		groups.put(group, form);
+		files.put(race, Collections.unmodifiableMap(groups));
+		raceFormFileLayer = Collections.unmodifiableMap(files);
+		publishForms();
+	}
+
+	private static void publishForms() {
+		Map<String, Map<String, FormConfig>> merged = new LinkedHashMap<>();
+		Set<String> races = new LinkedHashSet<>(raceFormCodeDefaults.keySet());
+		races.addAll(raceFormFileLayer.keySet());
+		races.addAll(formDatapackByRace.keySet());
+		for (String race : races) {
+			merged.put(race, Collections.unmodifiableMap(DefinitionLayers.merge(
+					raceFormCodeDefaults.get(race), raceFormFileLayer.get(race), formDatapackByRace.get(race))));
+		}
+		RACE_FORMS = Collections.unmodifiableMap(merged);
+	}
+
+	private static void clearFormLayers() {
+		raceFormCodeDefaults = Collections.emptyMap();
+		raceFormFileLayer = Collections.emptyMap();
+		RACE_FORMS = Collections.emptyMap();
+	}
+
+	private static void putStackFormLayers(Map<String, FormConfig> codeDefaults, Map<String, FormConfig> fileLayer) {
+		stackFormCodeDefaults = Collections.unmodifiableMap(new HashMap<>(codeDefaults));
+		stackFormFileLayer = Collections.unmodifiableMap(new HashMap<>(fileLayer));
+		publishStackForms();
+	}
+
+	private static void putStackFormFile(String group, FormConfig form) {
+		Map<String, FormConfig> files = new HashMap<>(stackFormFileLayer);
+		files.put(group, form);
+		stackFormFileLayer = Collections.unmodifiableMap(files);
+		publishStackForms();
+	}
+
+	private static void publishStackForms() {
+		STACK_FORMS = Collections.unmodifiableMap(DefinitionLayers.merge(
+				stackFormCodeDefaults, stackFormFileLayer, stackFormDatapackLayer));
+	}
+
+	private static void clearStackFormLayers() {
+		stackFormCodeDefaults = Collections.emptyMap();
+		stackFormFileLayer = Collections.emptyMap();
+		STACK_FORMS = Collections.emptyMap();
+	}
+
 	public static void reload() {
 		LogUtil.info(Env.COMMON, "Reloading DragonMineZ configuration system...");
 		invalidateSyncPayloads();
@@ -151,9 +230,9 @@ public class ConfigManager {
 		try {
 			RACE_STATS.clear();
 			RACE_CHARACTER.clear();
-			RACE_FORMS.clear();
+			clearFormLayers();
 			LOADED_RACES.clear();
-			STACK_FORMS.clear();
+			clearStackFormLayers();
 			CACHED_CONFIG_FILES.clear();
 			AnimationCache.clear();
 
@@ -289,10 +368,19 @@ public class ConfigManager {
 		publishRaids();
 		publishTournaments();
 
+		DatapackDefinitions.FormPacks forms = DatapackDefinitions.readForms(resourceManager);
+		formDatapackByRace = forms.byRace();
+		stackFormDatapackLayer = forms.stack();
+		publishForms();
+		publishStackForms();
+
 		if (LAYERING_LOGGED.compareAndSet(false, true)) {
-			LogUtil.info(Env.COMMON, "Raid/tournament definitions layer as code default < config folder < datapack, "
-							+ "with the config folder supplying a tournament's ring. Datapack layer holds {} raid(s) and {} tournament(s).",
-					raidDatapackLayer.size(), tournamentDatapackLayer.size());
+			int raceFormGroups = formDatapackByRace.values().stream().mapToInt(Map::size).sum();
+			LogUtil.info(Env.COMMON, "Raid/tournament/form definitions layer as code default < config folder < datapack "
+							+ "(the config folder additionally supplies a tournament's ring). Datapack layer holds {} "
+							+ "raid(s), {} tournament(s), {} form group(s) across {} race(s) and {} stack form(s).",
+					raidDatapackLayer.size(), tournamentDatapackLayer.size(), raceFormGroups,
+					formDatapackByRace.size(), stackFormDatapackLayer.size());
 		}
 	}
 
@@ -817,16 +905,20 @@ public class ConfigManager {
 			}
 		}
 
-		Map<String, FormConfig> raceForms = new HashMap<>();
-		if (isDefault) FORMS_FACTORY.createDefaultFormsForRace(raceName, formsPath, raceForms);
-		if (isDefault) backupRenamedDefaultForms(formsPath, raceForms);
-		upgradeUserFormFiles(formsPath, raceForms);
+		Map<String, FormConfig> codeDefaults = new HashMap<>();
+		if (isDefault) FORMS_FACTORY.createDefaultFormsForRace(raceName, formsPath, codeDefaults);
+		if (isDefault) backupRenamedDefaultForms(formsPath, codeDefaults);
+		upgradeUserFormFiles(formsPath, codeDefaults);
 		Map<String, FormConfig> userDiskForms = LOADER.loadRaceForms(raceName, formsPath);
 
+		// The file layer holds only what is actually on disk (or regenerated from an outdated
+		// file); groups with no file stay in the code-default layer and surface through the
+		// merge, so deleting a user file falls back to the default rather than to nothing.
+		Map<String, FormConfig> fileLayer = new HashMap<>();
 		if (!isDefault) {
-			raceForms.putAll(userDiskForms);
+			fileLayer.putAll(userDiskForms);
 		} else {
-			for (Map.Entry<String, FormConfig> defaultEntry : raceForms.entrySet()) {
+			for (Map.Entry<String, FormConfig> defaultEntry : codeDefaults.entrySet()) {
 				String groupKey = defaultEntry.getKey().toLowerCase();
 				FormConfig defaultFormConfig = defaultEntry.getValue();
 				Path formFilePath = formsPath.resolve(defaultEntry.getKey() + ".json");
@@ -835,9 +927,9 @@ public class ConfigManager {
 					FormConfig userConfig = userDiskForms.get(groupKey);
 					if (isOutdated(userConfig.getConfigVersion())) {
 						FormConfig regenerated = regenerateOutdatedForm(formFilePath, defaultFormConfig, defaultEntry.getKey() + "' for race '" + raceName);
-						raceForms.put(groupKey, regenerated);
+						fileLayer.put(groupKey, regenerated);
 					} else {
-						raceForms.put(groupKey, userConfig);
+						fileLayer.put(groupKey, userConfig);
 					}
 				} else {
 					defaultFormConfig.setConfigVersion(FormConfig.CURRENT_VERSION);
@@ -846,10 +938,10 @@ public class ConfigManager {
 					}
 				}
 			}
-			userDiskForms.forEach(raceForms::putIfAbsent);
+			userDiskForms.forEach(fileLayer::putIfAbsent);
 		}
 
-		RACE_FORMS.put(raceName.toLowerCase(), raceForms);
+		putRaceFormLayers(raceName.toLowerCase(), codeDefaults, fileLayer);
 		RACE_CHARACTER.put(raceName.toLowerCase(), characterConfig);
 		RACE_STATS.put(raceName.toLowerCase(), statsConfig);
 		LOADED_RACES.add(raceName);
@@ -857,14 +949,17 @@ public class ConfigManager {
 
 	private static void createOrLoadStackForms(boolean isDefault) throws IOException {
 		Files.createDirectories(STACK_FORMS_DIR);
-		Map<String, FormConfig> finalStackForms = new HashMap<>();
-		if (isDefault) FORMS_FACTORY.createDefaultStackForms(STACK_FORMS_DIR, finalStackForms);
-		if (isDefault) backupRenamedDefaultForms(STACK_FORMS_DIR, finalStackForms);
-		upgradeUserFormFiles(STACK_FORMS_DIR, finalStackForms);
+		Map<String, FormConfig> codeDefaults = new HashMap<>();
+		if (isDefault) FORMS_FACTORY.createDefaultStackForms(STACK_FORMS_DIR, codeDefaults);
+		if (isDefault) backupRenamedDefaultForms(STACK_FORMS_DIR, codeDefaults);
+		upgradeUserFormFiles(STACK_FORMS_DIR, codeDefaults);
 		Map<String, FormConfig> userDiskForms = LOADER.loadStackForms(STACK_FORMS_DIR);
 
+		// File layer holds only what is on disk (or regenerated from an outdated file); a
+		// group with no file stays in the code-default layer and surfaces through the merge.
+		Map<String, FormConfig> fileLayer = new HashMap<>();
 		if (isDefault) {
-			for (Map.Entry<String, FormConfig> defaultEntry : finalStackForms.entrySet()) {
+			for (Map.Entry<String, FormConfig> defaultEntry : codeDefaults.entrySet()) {
 				String groupKey = defaultEntry.getKey().toLowerCase();
 				FormConfig defaultFormConfig = defaultEntry.getValue();
 				Path formFilePath = STACK_FORMS_DIR.resolve(defaultEntry.getKey() + ".json");
@@ -873,9 +968,9 @@ public class ConfigManager {
 					FormConfig userConfig = userDiskForms.get(groupKey);
 					if (isOutdated(userConfig.getConfigVersion())) {
 						FormConfig regenerated = regenerateOutdatedForm(formFilePath, defaultFormConfig, defaultEntry.getKey());
-						finalStackForms.put(groupKey, regenerated);
+						fileLayer.put(groupKey, regenerated);
 					} else {
-						finalStackForms.put(groupKey, userConfig);
+						fileLayer.put(groupKey, userConfig);
 					}
 				} else {
 					defaultFormConfig.setConfigVersion(FormConfig.CURRENT_VERSION);
@@ -884,12 +979,12 @@ public class ConfigManager {
 					}
 				}
 			}
-			userDiskForms.forEach(finalStackForms::putIfAbsent);
+			userDiskForms.forEach(fileLayer::putIfAbsent);
 		} else {
-			finalStackForms.putAll(userDiskForms);
+			fileLayer.putAll(userDiskForms);
 		}
 
-		STACK_FORMS = finalStackForms;
+		putStackFormLayers(codeDefaults, fileLayer);
 	}
 
 	private static EntitiesConfig createDefaultEntitiesConfig() {
@@ -933,7 +1028,7 @@ public class ConfigManager {
 	private static void loadAllRaces() throws IOException {
 		RACE_STATS.clear();
 		RACE_CHARACTER.clear();
-		RACE_FORMS.clear();
+		clearFormLayers();
 		LOADED_RACES.clear();
 
 		for (String raceName : DEFAULT_RACES) createOrLoadRace(raceName, true);
@@ -1570,12 +1665,11 @@ public class ConfigManager {
 				RACE_CHARACTER.put(raceName.toLowerCase(), LOADER.loadConfig(path, RaceCharacterConfig.class));
 			} else if (parts[2].equals("forms")) {
 				FormConfig formConfig = LOADER.loadConfig(path, FormConfig.class);
-				RACE_FORMS.computeIfAbsent(raceName.toLowerCase(), k -> new HashMap<>())
-						.put(formGroupKey(formConfig, parts[3]), formConfig);
+				putRaceFormFile(raceName.toLowerCase(), formGroupKey(formConfig, parts[3]), formConfig);
 			}
 		} else if (configFilePath.startsWith("forms/")) {
 			FormConfig formConfig = LOADER.loadConfig(path, FormConfig.class);
-			STACK_FORMS.put(formGroupKey(formConfig, configFilePath.split("/")[1]), formConfig);
+			putStackFormFile(formGroupKey(formConfig, configFilePath.split("/")[1]), formConfig);
 		}
 	}
 

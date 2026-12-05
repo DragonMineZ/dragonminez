@@ -168,4 +168,54 @@ class DefinitionLayersTest {
 
 		assertEquals("pack tournament", merged.get("new_pack_tournament").getDisplayName());
 	}
+
+	// --- #39: forms, datapack > config file > code default --------------------
+
+	private static FormConfig formGroup(String label, double strMultiplier) {
+		FormConfig group = new FormConfig();
+		group.setGroupName(label);
+		FormConfig.FormData data = new FormConfig.FormData();
+		data.setStrMultiplier(strMultiplier);
+		group.getForms().put("ssj", data);
+		return group;
+	}
+
+	@Test
+	void formGroupPrecedenceIsDatapackOverConfigOverCodeDefault() {
+		Map<String, FormConfig> codeDefaults = Map.of("ssj", formGroup("code default", 1.0));
+		Map<String, FormConfig> fileLayer = Map.of("ssj", formGroup("config file", 1.5));
+		Map<String, FormConfig> datapackLayer = Map.of("ssj", formGroup("datapack", 3.0));
+
+		Map<String, FormConfig> allThree = DefinitionLayers.merge(codeDefaults, fileLayer, datapackLayer);
+		assertEquals(3.0, allThree.get("ssj").getForms().get("ssj").getStrMultiplier(), 0.0,
+				"the pack's multiplier wins");
+
+		Map<String, FormConfig> noPack = DefinitionLayers.merge(codeDefaults, fileLayer, Map.of());
+		assertEquals(1.5, noPack.get("ssj").getForms().get("ssj").getStrMultiplier(), 0.0,
+				"without a pack the user's config edit wins");
+
+		Map<String, FormConfig> untouched = DefinitionLayers.merge(codeDefaults, Map.of(), Map.of());
+		assertEquals(1.0, untouched.get("ssj").getForms().get("ssj").getStrMultiplier(), 0.0,
+				"with neither layer the shipped default stands");
+	}
+
+	@Test
+	void formMergeIsAUnionAcrossRacesAndKeepsConfigOnlyGroups() {
+		Map<String, Map<String, FormConfig>> codeDefaults = Map.of(
+				"saiyan", Map.of("code_only", formGroup("code", 1.0)));
+		Map<String, Map<String, FormConfig>> fileLayer = Map.of(
+				"saiyan", Map.of("code_only", formGroup("config", 2.0), "config_only", formGroup("config", 2.0)),
+				"human", Map.of("human_group", formGroup("config", 2.0)));
+		Map<String, Map<String, FormConfig>> datapackLayer = Map.of(
+				"saiyan", Map.of("code_only", formGroup("datapack", 4.0)));
+
+		Map<String, Map<String, FormConfig>> merged = new java.util.LinkedHashMap<>();
+		for (String race : java.util.Set.of("saiyan", "human")) {
+			merged.put(race, DefinitionLayers.merge(codeDefaults.get(race), fileLayer.get(race), datapackLayer.get(race)));
+		}
+
+		assertEquals(4.0, merged.get("saiyan").get("code_only").getForms().get("ssj").getStrMultiplier(), 0.0);
+		assertTrue(merged.get("saiyan").containsKey("config_only"), "config-only groups are kept");
+		assertTrue(merged.get("human").containsKey("human_group"), "races the pack does not touch are kept");
+	}
 }
