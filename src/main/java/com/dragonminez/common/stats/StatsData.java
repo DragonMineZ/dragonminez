@@ -1343,7 +1343,9 @@ public class StatsData {
 	public void restoreMultiplierGains(ServerPlayer player, float[] snapshot) {
 		if (snapshot == null || snapshot.length < 3) return;
 
-		StatsEvents.applyHealthBonus(player);
+		// `this` is the player's own stats: every caller pairs this receiver with that player,
+		// and the health delta read immediately below depends on it (#91).
+		StatsEvents.applyHealthBonus(player, this);
 
 		float newMaxHealth = getMaxHealth();
 		float healthDelta = newMaxHealth - snapshot[0];

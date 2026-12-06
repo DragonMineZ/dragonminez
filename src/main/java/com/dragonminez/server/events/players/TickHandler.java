@@ -378,8 +378,35 @@ public class TickHandler {
 			else unlitFlySprintAura.remove(playerId);
 
 			if (tickCounter % 5 == 0) {
-				boolean hasYajirobe = serverPlayer.getInventory().hasAnyOf(Set.of(MainItems.KATANA_YAJIROBE.get()));
 				boolean holdingYajirobe = serverPlayer.getMainHandItem().getItem() == MainItems.KATANA_YAJIROBE.get() || serverPlayer.getOffhandItem().getItem() == MainItems.KATANA_YAJIROBE.get();
+
+				// A single pass over the inventory rather than two. hasAnyOf(...) used to walk
+				// all 41 slots for the Yajirobe katana and the loop below walked all 41 again
+				// for the three back weapons, allocating a fresh Set.of(...) on every call -
+				// four times a second per player, for state that only changes when the
+				// inventory does (issue HexaHexes/dragonminez#90). The loop runs before the
+				// sheathing sound because that sound keys off hasYajirobe; the two blocks do
+				// not otherwise interact.
+				boolean hasYajirobe = false;
+				ItemStack heldWeapon = ItemStack.EMPTY;
+				ItemStack stowedWeapon = ItemStack.EMPTY;
+				for (int i = 0; i < serverPlayer.getInventory().getContainerSize(); i++) {
+					ItemStack stack = serverPlayer.getInventory().getItem(i);
+					if (stack.isEmpty()) continue;
+					Item item = stack.getItem();
+
+					if (item == MainItems.KATANA_YAJIROBE.get()) {
+						hasYajirobe = true;
+					} else if (item == MainItems.Z_SWORD.get() || item == MainItems.BRAVE_SWORD.get() || item == MainItems.POWER_POLE.get()) {
+						boolean isHeld = serverPlayer.getMainHandItem().getItem() == item || serverPlayer.getOffhandItem().getItem() == item;
+						if (isHeld) {
+							if (heldWeapon == ItemStack.EMPTY) heldWeapon = item.getDefaultInstance();
+						} else if (stowedWeapon == ItemStack.EMPTY) {
+							stowedWeapon = item.getDefaultInstance();
+						}
+					}
+				}
+
 				boolean renderKatanaTarget = hasYajirobe && !holdingYajirobe;
 
 				boolean playedSound = false;
@@ -393,23 +420,6 @@ public class TickHandler {
 						playedSound = true;
 					}
 					data.getStatus().setRenderKatana(renderKatanaTarget);
-				}
-
-				ItemStack heldWeapon = ItemStack.EMPTY;
-				ItemStack stowedWeapon = ItemStack.EMPTY;
-				for (int i = 0; i < serverPlayer.getInventory().getContainerSize(); i++) {
-					ItemStack stack = serverPlayer.getInventory().getItem(i);
-					if (stack.isEmpty()) continue;
-					Item item = stack.getItem();
-
-					if (item == MainItems.Z_SWORD.get() || item == MainItems.BRAVE_SWORD.get() || item == MainItems.POWER_POLE.get()) {
-						boolean isHeld = serverPlayer.getMainHandItem().getItem() == item || serverPlayer.getOffhandItem().getItem() == item;
-						if (isHeld) {
-							if (heldWeapon == ItemStack.EMPTY) heldWeapon = item.getDefaultInstance();
-						} else if (stowedWeapon == ItemStack.EMPTY) {
-							stowedWeapon = item.getDefaultInstance();
-						}
-					}
 				}
 
 				// A held weapon takes the slot, because its sheath is the one that should stay
@@ -446,7 +456,11 @@ public class TickHandler {
 				if (weaponDrawn != wasDrawn) serverPlayer.getPersistentData().putBoolean("dmz_weapon_drawn", weaponDrawn);
 				if (!currentBackWeapon.equals(newBackWeapon)) data.getStatus().setBackWeapon(newBackWeapon);
 
-				ItemStack scouterStack = CuriosUtil.getFirstStackForItem(serverPlayer, "head_tech", "scouter");
+				// One capability resolve and one slot scan for both head_tech items, rather
+				// than a full resolve, list and stream for each (#90).
+				ItemStack[] headTech = CuriosUtil.getFirstStacksForItems(serverPlayer, "head_tech", "scouter", "pothala");
+
+				ItemStack scouterStack = headTech[0];
 				if (!scouterStack.isEmpty()) {
 					String scouterItemId = scouterStack.getDescriptionId();
 					if (!data.getStatus().getScouterItem().equals(scouterItemId)) {
@@ -456,7 +470,7 @@ public class TickHandler {
 					data.getStatus().setScouterItem("");
 				}
 
-				ItemStack pothalaStack = CuriosUtil.getFirstStackForItem(serverPlayer, "head_tech", "pothala");
+				ItemStack pothalaStack = headTech[1];
 				if (!pothalaStack.isEmpty()) {
 					String pothalaItemId = pothalaStack.getDescriptionId();
 					boolean isGreenPothala = pothalaItemId.contains("green");
