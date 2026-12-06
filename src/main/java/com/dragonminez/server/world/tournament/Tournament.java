@@ -1443,7 +1443,20 @@ public final class Tournament {
 				if (player == null) continue;
 				if (!level.dimension().equals(match.dimension())) continue;
 
-				clearBystanders(level, player, match);
+				// The bystander sweep inflates the fighter's box by 15 blocks and asks the
+				// level for every LivingEntity inside it - a 30-block section scan - and it
+				// used to do that for every active match on every level tick (20x/s), for
+				// state that rarely changes (issue HexaHexes/dragonminez#89). Every 5 ticks
+				// cuts those scans by 80%.
+				//
+				// The trade is latency: a bystander crossing the boundary is now ejected
+				// within 0.25s instead of within one tick (0.05s). The ejection is a
+				// teleport plus a velocity set, so nothing about it changes - only how long
+				// someone can linger inside the ring first.
+				//
+				// The match-start sweep in startMatch() stays unconditional: it runs once per
+				// match, so throttling it would only delay the initial clear.
+				if (shouldSweepBystanders(level.getGameTime())) clearBystanders(level, player, match);
 
 				boolean timedOut = level.getGameTime() > match.deadline();
 
@@ -1487,6 +1500,27 @@ public final class Tournament {
 			}
 
 			for (Runnable outcome : outcomes) outcome.run();
+		}
+
+		/**
+		 * Ticks between bystander sweeps. Divides 20 deliberately - see
+		 * {@link #shouldSweepBystanders}.
+		 */
+		static final long BYSTANDER_SWEEP_INTERVAL_TICKS = 5L;
+
+		/**
+		 * Whether the bystander sweep runs on this game tick.
+		 *
+		 * <p>Kept as its own predicate so the cadence is pinned by test rather than left to
+		 * whatever the interval is set to (issue HexaHexes/dragonminez#89). Two things must
+		 * hold at once: the sweep runs often enough to eject a bystander promptly, and it
+		 * runs on <em>every</em> tick the keep-away prompt keys on
+		 * ({@code getGameTime() % 20 == 0} inside {@link #clearBystanders}) - otherwise
+		 * changing the interval would silently make that message stop firing, or fire it
+		 * irregularly, with nothing in the sweep itself to notice.
+		 */
+		static boolean shouldSweepBystanders(long gameTime) {
+			return gameTime % BYSTANDER_SWEEP_INTERVAL_TICKS == 0L;
 		}
 
 		private static void clearBystanders(ServerLevel level, ServerPlayer fighter, ActiveMatch match) {
