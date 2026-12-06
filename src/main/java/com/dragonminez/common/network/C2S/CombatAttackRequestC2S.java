@@ -92,7 +92,16 @@ public class CombatAttackRequestC2S {
 		ctx.get().setPacketHandled(true);
 	}
 
-    private static final UUID SWEEPING_MODIFIER_UUID = UUID.fromString("99435a26-9fa8-48b4-a8eb-8438bf228eb3");
+    // Package-private (rather than private) so the pairwise-distinctness invariant is
+    // pinned by test: these three are applied to the same AttributeInstances within one
+    // request, and AttributeInstance.addModifier throws if a UUID is already present.
+    // randomUUID() used to guarantee that for free; constants have to be checked.
+    static final UUID SWEEPING_MODIFIER_UUID = UUID.fromString("99435a26-9fa8-48b4-a8eb-8438bf228eb3");
+	// Fixed rather than UUID.randomUUID(): each modifier is added and removed within this
+	// single request, so nothing can observe two of them at once, and drawing from
+	// SecureRandom on every swing was itself a cost (issue HexaHexes/dragonminez#87).
+	static final UUID COMBO_DAMAGE_MODIFIER_UUID = UUID.fromString("1f5c6b0a-3d2e-4a17-9c84-5b0e2d7a6f11");
+	static final UUID DUAL_WIELD_DAMAGE_MODIFIER_UUID = UUID.fromString("7a4e9d15-6b83-4f02-ae59-c3d18b0f4e72");
 
 	private static final Map<UUID, int[]> LAST_COMBO = new ConcurrentHashMap<>();
 
@@ -108,11 +117,27 @@ public class CombatAttackRequestC2S {
 		return effective;
 	}
 
+	/**
+	 * The packet's entity ids with duplicates removed, for the strike loop to iterate.
+	 *
+	 * <p>{@code distinct()} on a stream allocates a stream, a boxed array and a hash set
+	 * for a packet that carries one or two ids per swing, and was the largest single
+	 * allocation in the request path (issue HexaHexes/dragonminez#87). One id is already
+	 * distinct, so that case - the common one - returns the packet's own array untouched.
+	 *
+	 * <p>Safe to share: the caller only ever reads the result, and the array is a fresh
+	 * copy whenever there was actually something to de-duplicate.
+	 */
+	static int[] dedupeEntityIds(int[] requested) {
+		if (requested.length < 2) return requested;
+		return Arrays.stream(requested).distinct().toArray();
+	}
+
 	public static void processAttackRequest(ServerPlayer player, CombatAttackRequestC2S request) {
 		player.server.execute(() -> {
 			if (player.isDeadOrDying() || player.isSpectator()) return;
 			int selectedSlot = request.getSelectedSlot();
-			int[] entityIds = Arrays.stream(request.getEntityIds()).distinct().toArray();
+			int[] entityIds = dedupeEntityIds(request.getEntityIds());
 
 			if (selectedSlot != player.getInventory().selected) {
 				LogUtil.warn(Env.SERVER, "Player {} tried to attack with mismatched selected slot", player.getName().getString());
@@ -129,8 +154,16 @@ public class CombatAttackRequestC2S {
 
 			List<WeaponAttributes.Attack> reachAttacks = new ArrayList<>(2);
 			reachAttacks.add(hand.attack());
-			var requestedHand = PlayerAttackHelper.getCurrentAttack(player, request.getComboCount());
-			if (requestedHand != null && requestedHand.attack() != hand.attack()) reachAttacks.add(requestedHand.attack());
+			// The two calls take different combo counts: the resolved one above and the
+			// raw one off the packet. They differ only when resolveComboCount advanced the
+			// combo; when they agree this would resolve the identical attack, and nothing
+			// between the calls mutates the state getCurrentAttack reads - held stacks,
+			// dual-wield state and the combo counter are all untouched here. Skipping in
+			// that case is therefore a pure saving (issue HexaHexes/dragonminez#87).
+			if (comboCount != request.getComboCount()) {
+				var requestedHand = PlayerAttackHelper.getCurrentAttack(player, request.getComboCount());
+				if (requestedHand != null && requestedHand.attack() != hand.attack()) reachAttacks.add(requestedHand.attack());
+			}
 			List<MeleeTargetValidator.Aim> aims = MeleeTargetValidator.candidateAims(player, request.getArrivalPitch(), request.getArrivalYaw());
 
 			if (hand.isOffHand()) PlayerAttackHelper.setAttributesForOffHandAttack(player, true);
@@ -141,7 +174,7 @@ public class CombatAttackRequestC2S {
 				comboAttributes = HashMultimap.create();
 				double baseDamage = player.getAttributeValue(Attributes.ATTACK_DAMAGE);
 				double extraDamage = (baseDamage * hand.attack().damageMultiplier()) - baseDamage;
-				comboAttributes.put(Attributes.ATTACK_DAMAGE, new AttributeModifier(UUID.randomUUID(), "Combo damage multiplier", extraDamage, AttributeModifier.Operation.ADDITION));
+				comboAttributes.put(Attributes.ATTACK_DAMAGE, new AttributeModifier(COMBO_DAMAGE_MODIFIER_UUID, "Combo damage multiplier", extraDamage, AttributeModifier.Operation.ADDITION));
 				player.getAttributes().addTransientAttributeModifiers(comboAttributes);
 			}
 
@@ -152,13 +185,19 @@ public class CombatAttackRequestC2S {
 				dualWieldingAttributes = HashMultimap.create();
 				double baseDamage = player.getAttributeValue(Attributes.ATTACK_DAMAGE);
 				double extraDamage = (baseDamage * dualWieldingMultiplier) - baseDamage;
-				dualWieldingAttributes.put(Attributes.ATTACK_DAMAGE, new AttributeModifier(UUID.randomUUID(), "Dual wielding damage multiplier", extraDamage, AttributeModifier.Operation.ADDITION));
+				dualWieldingAttributes.put(Attributes.ATTACK_DAMAGE, new AttributeModifier(DUAL_WIELD_DAMAGE_MODIFIER_UUID, "Dual wielding damage multiplier", extraDamage, AttributeModifier.Operation.ADDITION));
 				player.getAttributes().addTransientAttributeModifiers(dualWieldingAttributes);
 			}
 
-			Multimap<Attribute, AttributeModifier> sweepingModifiers = HashMultimap.create();
+			// Built only when it will actually be populated: the old code allocated the
+			// multimap unconditionally and then checked sweepingLevel, so the common
+			// no-Sweeping-Edge case paid for a map it immediately discarded. Stays null
+			// otherwise, matching the two multimaps above, and the removal below guards
+			// for it (issue HexaHexes/dragonminez#87).
+			Multimap<Attribute, AttributeModifier> sweepingModifiers = null;
 			int sweepingLevel = EnchantmentHelper.getItemEnchantmentLevel(Enchantments.SWEEPING_EDGE, hand.itemStack());
 			if (sweepingLevel > 0) {
+				sweepingModifiers = HashMultimap.create();
 				sweepingModifiers.put(Attributes.ATTACK_SPEED, new AttributeModifier(SWEEPING_MODIFIER_UUID, "Disable sweeping during attack", -100.0, AttributeModifier.Operation.ADDITION));
 				player.getAttributes().addTransientAttributeModifiers(sweepingModifiers);
 			}
@@ -175,7 +214,11 @@ public class CombatAttackRequestC2S {
 
 				double maxRange = PlayerAttackHelper.getEffectiveAttackRange(player, hand.attributes().attackRange());
 				TargetHelper.Relation relation = TargetHelper.getRelation(player, entity);
-				if (!TargetHelper.canAttack(player, entity, maxRange + 4.0D, aims)) continue;
+				// relation is the value canAttack would have resolved for this same pair -
+				// getRelation resolves the target internally, exactly as canAttack does -
+				// so passing it in skips the duplicate resolution per candidate target
+				// (issue HexaHexes/dragonminez#87).
+				if (!TargetHelper.canAttack(player, entity, maxRange + 4.0D, aims, relation)) continue;
 
 				if (player.distanceToSqr(entity) <= (maxRange * maxRange) + 16.0
 						&& MeleeTargetValidator.canHit(player, entity, reachAttacks, maxRange, aims)) {
@@ -203,7 +246,9 @@ public class CombatAttackRequestC2S {
 			if (comboAttributes != null) player.getAttributes().removeAttributeModifiers(comboAttributes);
 			if (dualWieldingAttributes != null) player.getAttributes().removeAttributeModifiers(dualWieldingAttributes);
 			if (hand.isOffHand()) PlayerAttackHelper.setAttributesForOffHandAttack(player, false);
-			if (!sweepingModifiers.isEmpty()) {
+			// Null when sweepingLevel was 0, so the map was never built or applied -
+			// nothing to remove (issue HexaHexes/dragonminez#87).
+			if (sweepingModifiers != null) {
 				player.getAttributes().removeAttributeModifiers(sweepingModifiers);
 			}
 
