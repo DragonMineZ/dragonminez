@@ -37,6 +37,7 @@ import com.dragonminez.common.stats.techniques.TechniqueData;
 import com.dragonminez.common.stats.techniques.TechniqueDispatcher;
 import com.dragonminez.common.stats.techniques.Techniques;
 import com.dragonminez.common.util.CuriosUtil;
+import com.dragonminez.common.util.DeltaSendGate;
 import com.dragonminez.common.util.TransformationItemCostHelper;
 import com.dragonminez.common.util.TransformationsHelper;
 import com.dragonminez.common.util.lists.SaiyanForms;
@@ -98,6 +99,12 @@ public class TickHandler {
 	public static final double MEDITATION_BONUS_PER_LEVEL = 0.05;
 	private static final Map<UUID, Integer> masterySecondsByPlayer = new HashMap<>();
 	private static final Map<UUID, Integer> chargeTicksByPlayer = new HashMap<>();
+	/**
+	 * The charge bar packet went out every tick per charging player (issue #104): 0.5 % of
+	 * movement to be visible, with a 10-tick heartbeat so a player who starts tracking
+	 * mid-charge still converges.
+	 */
+	private static final DeltaSendGate CHARGE_SYNC_GATE = new DeltaSendGate(0.5d, 10);
 	private static final Map<UUID, Integer> flySprintAuraTicks = new HashMap<>();
 	private static final Set<UUID> unlitFlySprintAura = new HashSet<>();
 	private static final int FLY_SPRINT_AURA_LINGER_TICKS = 6;
@@ -554,6 +561,9 @@ public class TickHandler {
 		CHARGING_CACHE.remove(playerId);
 		KiBlastC2S.clearVolley(playerId);
 		CHARGE_COST_ACCUM.remove(playerId);
+		// Both are UUID-keyed and would otherwise outlive the player until restart (#104, #88).
+		CHARGE_SYNC_GATE.clear(playerId);
+		PartyPackets.clearHudSignature(playerId);
 		chargeTicksByPlayer.remove(playerId);
 		flySprintAuraTicks.remove(playerId);
 		unlitFlySprintAura.remove(playerId);
@@ -924,6 +934,9 @@ public class TickHandler {
 				if (leftover != null) leftover.discard();
 				CHARGING_CACHE.remove(player.getUUID());
 				CHARGE_COST_ACCUM.remove(player.getUUID());
+				// The charge session is over, so the gate's baseline is stale: drop it or the
+				// next charge would be compared against the previous one's final percentage.
+				CHARGE_SYNC_GATE.clear(player.getUUID());
 				clearHumanKiAccumulators(player);
 			}
 			if (hadCharge) techniques.clearTechniqueCharge();
@@ -1027,7 +1040,10 @@ public class TickHandler {
 			return;
 		}
 
-		NetworkHandler.sendToTrackingEntityAndSelf(new TechniqueChargeSyncS2C(player.getId(), techniques.getTechniqueChargePercent(), true), player);
+		float sentChargePercent = techniques.getTechniqueChargePercent();
+		if (CHARGE_SYNC_GATE.shouldSend(player.getUUID(), player.tickCount, sentChargePercent)) {
+			NetworkHandler.sendToTrackingEntityAndSelf(new TechniqueChargeSyncS2C(player.getId(), sentChargePercent, true), player);
+		}
 	}
 
 	private static final float MIN_RELEASE_PERCENT = 10.0f;
