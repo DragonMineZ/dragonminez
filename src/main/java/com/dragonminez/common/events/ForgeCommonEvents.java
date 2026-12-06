@@ -216,7 +216,10 @@ public class ForgeCommonEvents {
 
 		if (event.getEntity() instanceof ServerPlayer player) {
 			NetworkHandler.sendToPlayer(new SyncWishesS2C(WishManager.getAllWishes()), player);
-			DragonBallsHandler.syncRadar(player.serverLevel());
+			// Direct to the joiner rather than syncRadar(level): the broadcast path is
+			// signature-gated (issue #105), so flagging it would be skipped whenever the
+			// state is unchanged - leaving this player with no radar until it next moves.
+			DragonBallsHandler.syncRadarForPlayer(player);
 
 			StatsProvider.get(StatsCapability.INSTANCE, player).ifPresent(data -> {
 				if (ConfigManager.getCombatConfig().getKillPlayersOnCombatLogout()) {

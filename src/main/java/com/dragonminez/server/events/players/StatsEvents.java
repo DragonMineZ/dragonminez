@@ -253,7 +253,9 @@ public class StatsEvents {
 	@SubscribeEvent
 	public static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
 		if (event.getEntity() instanceof ServerPlayer player) {
-			DragonBallsHandler.syncRadar(player.serverLevel());
+			// Direct to the respawner, not the signature-gated broadcast: nobody else's
+			// radar changed, and the gated path would skip this player entirely (#105).
+			DragonBallsHandler.syncRadarForPlayer(player);
 			StatsProvider.get(StatsCapability.INSTANCE, player).ifPresent(data -> {
 				applyHealthBonus(player);
 				player.setHealth(player.getMaxHealth());

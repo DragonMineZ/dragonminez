@@ -7,6 +7,8 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.network.NetworkEvent;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,6 +27,34 @@ public class RadarSyncS2C {
 		this.earthPositions = earthPositions;
 		this.namekPositions = namekPositions;
 		this.positionsBySet = positionsBySet;
+	}
+
+	/**
+	 * A stable identity for the radar's entire state, so the server can tell that a
+	 * re-broadcast would carry nothing new (issue HexaHexes/dragonminez#105).
+	 *
+	 * <p>Set ids are sorted because {@link #positionsBySet} is a {@link HashMap}: iteration
+	 * order is an implementation detail of the map, not part of the state being compared, and
+	 * two equal radars must produce equal signatures.
+	 */
+	public String stateSignature() {
+		StringBuilder sb = new StringBuilder();
+		appendPositions(sb, "earth", earthPositions);
+		appendPositions(sb, "namek", namekPositions);
+		List<String> setIds = new ArrayList<>(positionsBySet.keySet());
+		Collections.sort(setIds);
+		for (String setId : setIds) appendPositions(sb, setId, positionsBySet.get(setId));
+		return sb.toString();
+	}
+
+	private static void appendPositions(StringBuilder sb, String setId, List<BlockPos> positions) {
+		sb.append(setId).append('=');
+		if (positions != null) {
+			for (BlockPos pos : positions) {
+				sb.append(pos.getX()).append(',').append(pos.getY()).append(',').append(pos.getZ()).append(';');
+			}
+		}
+		sb.append('|');
 	}
 
 	public static void encode(RadarSyncS2C msg, FriendlyByteBuf buf) {

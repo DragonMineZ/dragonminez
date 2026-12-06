@@ -54,6 +54,14 @@ public class DragonBallsHandler {
 	private static final Random RANDOM = new Random();
 	private static final Map<ServerLevel, Boolean> DRAGON_SKY = new WeakHashMap<>();
 	private static boolean radarDirty = false;
+	/**
+	 * Signature of the last radar state actually broadcast. {@code radarDirty} is also set
+	 * every {@link #RADAR_SYNC_INTERVAL} ticks as a safety net for any path that changes ball
+	 * state without calling {@link #syncRadar(ServerLevel)}; comparing first means a server
+	 * whose sky has not moved sends nothing at all, instead of a full-state packet to every
+	 * online player every 5 seconds (issue HexaHexes/dragonminez#105).
+	 */
+	private static String lastRadarSignature;
 
 	public static void scatterDragonBalls(ServerLevel level, String setId) {
 		DragonBallSetDefinition definition = DragonBallDefinitions.getBallSet(setId);
@@ -263,7 +271,15 @@ public class DragonBallsHandler {
 		if (!radarDirty) return;
 		radarDirty = false;
 		RadarSyncS2C packet = buildRadarPacket(event.getServer());
-		if (packet != null) NetworkHandler.sendToAllPlayers(packet);
+		if (packet == null) return;
+		// Every real mutation already calls syncRadar, so this periodic tick is a safety net:
+		// honour it, but only re-broadcast when the state actually differs from what is
+		// already out there. Players who log in later get their own copy from
+		// syncRadarForPlayer, which deliberately does not touch this signature.
+		String signature = packet.stateSignature();
+		if (signature.equals(lastRadarSignature)) return;
+		lastRadarSignature = signature;
+		NetworkHandler.sendToAllPlayers(packet);
 	}
 
 	private static void maintainLevel(ServerLevel level) {

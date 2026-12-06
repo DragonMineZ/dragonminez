@@ -16,7 +16,9 @@ import net.minecraftforge.network.NetworkEvent;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -137,6 +139,16 @@ public final class PartyPackets {
 	public static final int HUD_MAX_MEMBERS = 3;
 	public static final int SYNC_MAX_MEMBERS = 16;
 
+	private static final Comparator<HudMember> DISTANCE_ORDER = Comparator.comparingDouble(HudMember::distance);
+
+	/**
+	 * Signature of the last HUD state sent to each viewer (issue HexaHexes/dragonminez#88).
+	 * The list itself is rebuilt every sync - that part is cheap at party sizes - but the
+	 * packet, its encode and the client's HUD rebuild are not, and most of what the packet
+	 * carries sits still between fights.
+	 */
+	private static final Map<UUID, String> LAST_HUD_SIGNATURE = new HashMap<>();
+
 	public record HudMember(UUID id, String name, float health, float maxHealth, float energy, float maxEnergy,
 							boolean sameDimension, float distance, double x, double y, double z, boolean marker, int auraRgb) {
 
@@ -164,7 +176,12 @@ public final class PartyPackets {
 
 	public static void sendHudSync(ServerPlayer viewer) {
 		List<ServerPlayer> party = PartyManager.getAllPartyMembers(viewer);
-		if (party.size() <= 1) return;
+		if (party.size() <= 1) {
+			// Drop the signature so re-joining a party always sends a fresh list instead of
+			// being compared against the one from the previous party.
+			LAST_HUD_SIGNATURE.remove(viewer.getUUID());
+			return;
+		}
 
 		StatsData viewerData = StatsProvider.get(StatsCapability.INSTANCE, viewer).orElse(null);
 		double markerRange = ConfigManager.getServerConfig().getGameplay().getPartyMarkerRange();
@@ -183,9 +200,59 @@ public final class PartyPackets {
 					marker ? member.getX() : 0.0D, marker ? member.getY() : 0.0D, marker ? member.getZ() : 0.0D, marker, auraRgb));
 		}
 
-		members.sort(Comparator.comparingDouble(HudMember::distance));
+		members.sort(DISTANCE_ORDER);
 		if (members.size() > SYNC_MAX_MEMBERS) members = new ArrayList<>(members.subList(0, SYNC_MAX_MEMBERS));
+
+		// Rebuilding the list is cheap; encoding it, putting it on the wire and rebuilding the
+		// client's HUD are not, and between fights almost nothing it carries moves (issue #88).
+		String signature = hudSignature(members);
+		UUID viewerId = viewer.getUUID();
+		if (signature.equals(LAST_HUD_SIGNATURE.get(viewerId))) return;
+		LAST_HUD_SIGNATURE.put(viewerId, signature);
 		NetworkHandler.sendToPlayer(new HudSyncS2C(members), viewer);
+	}
+
+	/**
+	 * Identity of what the HUD packet actually carries, bucketed to the precision the client
+	 * renders so that sub-pixel jitter does not turn into a send:
+	 *
+	 * <ul>
+	 *   <li>distance is whole metres - {@code PartyHUD} draws {@code Math.round(distance) + "m"};</li>
+	 *   <li>marker world position is whole blocks;</li>
+	 *   <li>health and energy are percentages of their maximum - the HUD draws them as ratios,
+	 *       and overwrites both with locally-read values whenever the member entity is loaded;</li>
+	 *   <li>identity, dimension, marker flag and aura colour are exact, because any change
+	 *       there is a real change.</li>
+	 * </ul>
+	 *
+	 * <p>Package-private so the bucketing can be pinned by a test: bucket too coarsely and the
+	 * HUD visibly stalls, too finely and this saves nothing.
+	 */
+	static String hudSignature(List<HudMember> members) {
+		StringBuilder sb = new StringBuilder(members.size() * 64);
+		for (HudMember member : members) {
+			sb.append(member.id()).append('|')
+					.append(member.name()).append('|')
+					.append(member.sameDimension() ? 1 : 0)
+					.append(member.marker() ? 1 : 0).append('|')
+					.append(Math.round(member.distance())).append('|')
+					.append(Math.round(member.x())).append(',')
+					.append(Math.round(member.y())).append(',')
+					.append(Math.round(member.z())).append('|')
+					.append(percentOf(member.health(), member.maxHealth())).append(',')
+					.append(percentOf(member.energy(), member.maxEnergy())).append(',')
+					.append(member.auraRgb()).append(';');
+		}
+		return sb.toString();
+	}
+
+	private static int percentOf(float value, float max) {
+		return max > 0.0f ? Math.round(value * 100.0f / max) : 0;
+	}
+
+	/** Called on logout so a viewer's signature cannot outlive them (issue #84's defect class). */
+	public static void clearHudSignature(UUID viewerId) {
+		LAST_HUD_SIGNATURE.remove(viewerId);
 	}
 
 	private static boolean isMarkerVisible(ServerPlayer viewer, StatsData viewerData, ServerPlayer member, StatsData memberData) {
