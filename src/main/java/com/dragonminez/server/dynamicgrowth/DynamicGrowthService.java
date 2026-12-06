@@ -168,7 +168,7 @@ public final class DynamicGrowthService {
 			case VIT -> {
 				float oldMaxHealth = player.getMaxHealth();
 				data.getStats().addVitality(1);
-				StatsEvents.applyHealthBonus(player);
+				StatsEvents.applyHealthBonus(player, data);
 				float newMaxHealth = player.getMaxHealth();
 				if (newMaxHealth > oldMaxHealth) player.heal(newMaxHealth - oldMaxHealth);
 			}

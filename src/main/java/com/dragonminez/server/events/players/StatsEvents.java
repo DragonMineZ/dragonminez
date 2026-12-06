@@ -158,7 +158,7 @@ public class StatsEvents {
 			if (!data.getStatus().isHasCreatedCharacter()) return;
             if (serverPlayer.tickCount % 20 == 0) clearLegacyWeightPenalty(serverPlayer, data);
 
-			applyHealthBonus(serverPlayer);
+			applyHealthBonus(serverPlayer, data);
 
 			UUID playerId = serverPlayer.getUUID();
 			List<FoodRegenTask> tasks = FOOD_REGEN_QUEUE.get(playerId);
@@ -215,39 +215,68 @@ public class StatsEvents {
 		StatsProvider.get(StatsCapability.INSTANCE, event.getEntity()).ifPresent(data -> data.getSkills().setSkillActive("kisense", false));
 	}
 
+	/**
+	 * Resolves the player's stats and applies the health bonus.
+	 *
+	 * <p>Kept for API compatibility and for callers that have not already resolved the
+	 * capability. The per-tick path uses {@link #applyHealthBonus(ServerPlayer, StatsData)}
+	 * instead, so it does not pay a second capability lookup plus an Optional and two lambda
+	 * allocations on every tick of every player (issue HexaHexes/dragonminez#91).
+	 */
 	public static void applyHealthBonus(ServerPlayer serverPlayer) {
-		StatsProvider.get(StatsCapability.INSTANCE, serverPlayer).ifPresent(data -> {
-			AttributeInstance maxHealthAttr = serverPlayer.getAttribute(Attributes.MAX_HEALTH);
-			if (maxHealthAttr == null) return;
+		StatsProvider.get(StatsCapability.INSTANCE, serverPlayer).ifPresent(data -> applyHealthBonus(serverPlayer, data));
+	}
 
-			float dmzHealthBonus = data.getHealthBonus();
-			if (!Float.isFinite(dmzHealthBonus) || dmzHealthBonus < 0) dmzHealthBonus = 0f;
+	/**
+	 * Applies the health bonus from stats the caller has already resolved.
+	 *
+	 * <p>{@code data} must be {@code serverPlayer}'s own stats. Every call site satisfies
+	 * this, and the surrounding code already depends on it: {@code StatsData.restoreMultiplierGains}
+	 * reads {@code this.getMaxHealth()} straight after calling the resolving overload above,
+	 * which only lines up when the receiver is that player's data.
+	 */
+	public static void applyHealthBonus(ServerPlayer serverPlayer, StatsData data) {
+		AttributeInstance maxHealthAttr = serverPlayer.getAttribute(Attributes.MAX_HEALTH);
+		if (maxHealthAttr == null) return;
 
-			AttributeModifier existingModifier = maxHealthAttr.getModifier(DMZ_HEALTH_MODIFIER_UUID);
+		float dmzHealthBonus = sanitiseHealthBonus(data.getHealthBonus());
 
-			if (existingModifier == null || existingModifier.getAmount() != dmzHealthBonus) {
-				maxHealthAttr.removeModifier(DMZ_HEALTH_MODIFIER_UUID);
+		AttributeModifier existingModifier = maxHealthAttr.getModifier(DMZ_HEALTH_MODIFIER_UUID);
 
-				if (dmzHealthBonus > 0) {
-					AttributeModifier healthModifier = new AttributeModifier(
-							DMZ_HEALTH_MODIFIER_UUID,
-							"DMZ Health Bonus",
-							dmzHealthBonus,
-							AttributeModifier.Operation.ADDITION
-					);
-					maxHealthAttr.addPermanentModifier(healthModifier);
-				}
+		if (existingModifier == null || existingModifier.getAmount() != dmzHealthBonus) {
+			maxHealthAttr.removeModifier(DMZ_HEALTH_MODIFIER_UUID);
 
-				if (serverPlayer.getHealth() > maxHealthAttr.getValue()) {
-					serverPlayer.setHealth((float) maxHealthAttr.getValue());
-				}
+			if (dmzHealthBonus > 0) {
+				AttributeModifier healthModifier = new AttributeModifier(
+						DMZ_HEALTH_MODIFIER_UUID,
+						"DMZ Health Bonus",
+						dmzHealthBonus,
+						AttributeModifier.Operation.ADDITION
+				);
+				maxHealthAttr.addPermanentModifier(healthModifier);
 			}
 
-			if (!data.hasInitializedHealth()) {
+			if (serverPlayer.getHealth() > maxHealthAttr.getValue()) {
 				serverPlayer.setHealth((float) maxHealthAttr.getValue());
-				data.setInitializedHealth(true);
 			}
-		});
+		}
+
+		if (!data.hasInitializedHealth()) {
+			serverPlayer.setHealth((float) maxHealthAttr.getValue());
+			data.setInitializedHealth(true);
+		}
+	}
+
+	/**
+	 * Drops a health bonus that would corrupt {@link Attributes#MAX_HEALTH} if it reached the
+	 * modifier: NaN and the infinities are not finite, and a negative bonus would subtract
+	 * from maximum health outright.
+	 *
+	 * <p>Package-private so those edges are pinned by test rather than left to whatever
+	 * produced the value (issue HexaHexes/dragonminez#91).
+	 */
+	static float sanitiseHealthBonus(float raw) {
+		return !Float.isFinite(raw) || raw < 0 ? 0f : raw;
 	}
 
 	@SubscribeEvent
@@ -255,7 +284,7 @@ public class StatsEvents {
 		if (event.getEntity() instanceof ServerPlayer player) {
 			DragonBallsHandler.syncRadar(player.serverLevel());
 			StatsProvider.get(StatsCapability.INSTANCE, player).ifPresent(data -> {
-				applyHealthBonus(player);
+				applyHealthBonus(player, data);
 				player.setHealth(player.getMaxHealth());
 				data.getResources().setCurrentEnergy(data.getMaxEnergy());
 				data.getResources().setCurrentStamina(data.getMaxStamina());
