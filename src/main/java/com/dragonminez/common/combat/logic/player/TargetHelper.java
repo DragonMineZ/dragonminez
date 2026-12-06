@@ -127,8 +127,25 @@ public class TargetHelper {
     }
 
     public static boolean canAttack(Player attacker, Entity target, double maxRange, List<MeleeTargetValidator.Aim> aims) {
+        // Delegates with the relation it used to resolve itself, so this form keeps exactly
+        // its old behaviour while callers that already hold a relation (the melee attack
+        // request, which computes it for every candidate target) stop paying for the same
+        // resolution twice per target (issue HexaHexes/dragonminez#87). getRelation resolves
+        // the target internally, so passing the raw entity here is equivalent to resolving
+        // first, which is what the original did before calling it.
+        return canAttack(attacker, target, maxRange, aims, getRelation(attacker, target));
+    }
+
+    /**
+     * As {@link #canAttack(Player, Entity, double, List)}, taking the relation the caller
+     * has already resolved instead of resolving it again.
+     *
+     * <p>{@code relation} must be the value of {@code getRelation(attacker, target)} for
+     * these same arguments - that is exactly what this overload skips recomputing, so
+     * supplying one already in hand cannot change the answer.
+     */
+    public static boolean canAttack(Player attacker, Entity target, double maxRange, List<MeleeTargetValidator.Aim> aims, Relation relation) {
         target = resolveHittable(target);
-        Relation relation = getRelation(attacker, target);
         if (target instanceof MastersEntity) return false;
         return switch (relation) {
             case FRIENDLY -> false;
