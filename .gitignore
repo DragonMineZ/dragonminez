@@ -36,8 +36,9 @@ eclipse
 run
 run-data
 
-# otros mas
-test
+# other root dirs (the bare "test" pattern silently ignored src/test, so only it is anchored;
+# "generated" stays bare because upstream tracks nothing under src/generated)
+/test
 generated
 
 # Files from Forge MDK
