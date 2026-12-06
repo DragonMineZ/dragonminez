@@ -68,17 +68,25 @@ public class InstantTransmissionTapC2S {
 				Vec3 viewVec = player.getViewVector(1.0F).normalize();
 
 				if (targetId != null) {
+					// hasLineOfSight last: it is a block raycast, and every check before it is
+					// cheap (issue #95). Order does not change the result - the predicates are
+					// pure and AND is commutative - only how many raycasts run.
 					if (level.getEntity(targetId) instanceof LivingEntity le && le != player && le.isAlive()
-							&& !isBlockedPlayer(data, le) && player.hasLineOfSight(le)
-							&& isNearCrosshair(eyePos, viewVec, le, range)) {
+							&& !isBlockedPlayer(data, le)
+							&& isNearCrosshair(eyePos, viewVec, le, range)
+							&& player.hasLineOfSight(le)) {
 						finalTarget = le;
 					}
 				} else {
 					AABB searchBox = player.getBoundingBox().inflate(range);
 
+					// Same ordering: a crowded area put a raycast per entity in range on the
+					// server thread for one tap. Now only entities actually under the
+					// crosshair and not blocked get raycast.
 					List<LivingEntity> candidates = level.getEntitiesOfClass(LivingEntity.class, searchBox,
-							e -> e != player && e.isAlive() && player.hasLineOfSight(e) && !isBlockedPlayer(data, e)
-									&& isNearCrosshair(eyePos, viewVec, e, range));
+							e -> e != player && e.isAlive() && !isBlockedPlayer(data, e)
+									&& isNearCrosshair(eyePos, viewVec, e, range)
+									&& player.hasLineOfSight(e));
 
 					LivingEntity recentHit = getRecentHitTarget(player, level);
 					if (recentHit != null && candidates.contains(recentHit)) {

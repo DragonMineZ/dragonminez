@@ -48,9 +48,19 @@ public final class SquadCoordinator {
         if (mob instanceof NamekWarriorEntity) return "namek";
         ResourceLocation key = ForgeRegistries.ENTITY_TYPES.getKey(mob.getType());
         String path = key != null ? key.getPath() : "unknown";
+        return "type:" + baseTypeKey(path);
+    }
+
+    /**
+     * Drops the trailing digits an entity-type path may carry, so that {@code zombie2} and
+     * {@code zombie} land in the same faction. Package-private so the edge cases - an
+     * all-digit path collapsing to the empty string, a path with no digits at all - are
+     * pinned by a test rather than left to whatever the registry happens to contain.
+     */
+    static String baseTypeKey(String path) {
         int end = path.length();
         while (end > 0 && Character.isDigit(path.charAt(end - 1))) end--;
-        return "type:" + path.substring(0, end);
+        return path.substring(0, end);
     }
 
     public static boolean isAlly(Mob a, Mob b) {
@@ -61,9 +71,19 @@ public final class SquadCoordinator {
 
     public static List<Mob> allies(Mob self, double radius) {
         List<Mob> out = new ArrayList<>();
+        // Loop-invariant: factionKey(self) was rebuilt for every neighbour, which is a
+        // registry lookup, a trailing-digit strip and a concatenation each time - N of them
+        // for N candidates, every 10-20 ticks per mob (issue #101). One call covers the lot,
+        // and it is computed lazily so a mob with no neighbours still pays nothing.
+        String selfKey = null;
         for (Mob other : self.level().getEntitiesOfClass(Mob.class, self.getBoundingBox().inflate(radius))) {
             if (other == self || !other.isAlive()) continue;
-            if (isAlly(self, other)) out.add(other);
+            if (self.isAlliedTo(other)) {
+                out.add(other);
+                continue;
+            }
+            if (selfKey == null) selfKey = factionKey(self);
+            if (selfKey.equals(factionKey(other))) out.add(other);
         }
         return out;
     }
