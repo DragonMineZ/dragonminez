@@ -1,13 +1,16 @@
 package com.dragonminez.common.combat.logic.player;
 
+import com.dragonminez.common.config.CombatConfig;
 import com.dragonminez.common.config.ConfigManager;
 import com.dragonminez.common.alignment.NpcDispositionService;
 import com.dragonminez.common.init.entities.AllMastersEntity;
 import com.dragonminez.common.init.entities.MastersEntity;
 import com.dragonminez.common.network.TournamentPackets;
 import com.dragonminez.common.quest.PartyManager;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.decoration.HangingEntity;
@@ -20,7 +23,10 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.entity.PartEntity;
 import net.minecraftforge.registries.ForgeRegistries;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
 
 public class TargetHelper {
 
@@ -82,13 +88,91 @@ public class TargetHelper {
         var targetTeam = target.getTeam();
 
         if (casterTeam == null || targetTeam == null) {
-            var id = ForgeRegistries.ENTITY_TYPES.getKey(target.getType());
-            var mappedRelation = config.getPlayerRelations().get(id != null ? id.toString() : "");
+            Relation mappedRelation = mappedRelation(config, target);
             if (mappedRelation != null) return mappedRelation;
-            if (target instanceof Animal) return Relation.coalesce(config.getPlayerRelationToPassives(), Relation.HOSTILE);
-            if (target instanceof Monster) return Relation.coalesce(config.getPlayerRelationToHostiles(), Relation.HOSTILE);
-            return Relation.coalesce(config.getPlayerRelationToOther(), Relation.HOSTILE);
+            return unteamedRelation(config, target instanceof Animal, target instanceof Monster);
         } else return attacker.isAlliedTo(target) ? Relation.FRIENDLY : Relation.HOSTILE;
+    }
+
+    /**
+     * The configured relation for a target's entity type, or {@code null} when unconfigured.
+     *
+     * <p>The per-call cost this replaces (issue HexaHexes/dragonminez#97): a registry walk
+     * plus a {@code ResourceLocation.toString()} allocation and a string-keyed map probe,
+     * for every teamless candidate entity, inside entity-query predicates that re-run
+     * several times a second. The defaults are non-empty, so the lookup fires for most
+     * candidates - hence the cache: one enum-keyed hash hit, no strings.
+     *
+     * <p>The cache keys on the {@link CombatConfig} instance. Safe because the configured
+     * map is never mutated in place - {@code combatConfig} is only ever replaced wholesale
+     * on load/reload - so a new instance is the only invalidation that can matter.
+     */
+    private static Relation mappedRelation(CombatConfig config, Entity target) {
+        Map<String, Relation> relations = config.getPlayerRelations();
+        if (relations.isEmpty()) return null;
+
+        EntityTypeRelations cache = RELATION_CACHE;
+        if (cache == null || cache.config() != config) {
+            cache = new EntityTypeRelations(config, buildEntityTypeRelations(relations));
+            RELATION_CACHE = cache;
+        }
+        return cache.byType().get(target.getType());
+    }
+
+    private record EntityTypeRelations(CombatConfig config, Map<EntityType<?>, Relation> byType) {}
+
+    private static volatile EntityTypeRelations RELATION_CACHE;
+
+    /**
+     * Resolves one configured {@code "namespace:path"} id to its registered entity type, or
+     * {@code null} when the id parses to nothing. The round-trip through
+     * {@code getKey} guards against a registry's default-value fallback for absent ids:
+     * the id must genuinely map to the returned type.
+     */
+    private static EntityType<?> resolveEntityType(String id) {
+        ResourceLocation location = ResourceLocation.tryParse(id);
+        if (location == null) return null;
+        EntityType<?> type = ForgeRegistries.ENTITY_TYPES.getValue(location);
+        if (type == null) return null;
+        ResourceLocation key = ForgeRegistries.ENTITY_TYPES.getKey(type);
+        return id.equals(String.valueOf(key)) ? type : null;
+    }
+
+    private static Map<EntityType<?>, Relation> buildEntityTypeRelations(Map<String, Relation> relations) {
+        return buildTypeRelations(relations, TargetHelper::resolveEntityType);
+    }
+
+    /**
+     * The type-keyed view of the configured relations, produced by resolving each
+     * configured id through {@code resolver}.
+     *
+     * <p>Equivalent to the per-target string lookup it replaces: a configured id that
+     * resolves to a registered type matches every target of that type (same id, same
+     * string), and an id that resolves to nothing could never have matched any target.
+     * Package-private and generic over the resolved type so the rules - blank and null
+     * entries dropped, unresolvable ids dropped, one result per resolved type - are pinned
+     * by test without a live registry.
+     */
+    static <T> Map<T, Relation> buildTypeRelations(Map<String, Relation> relations, Function<String, T> resolver) {
+        Map<T, Relation> byType = new HashMap<>();
+        for (Map.Entry<String, Relation> entry : relations.entrySet()) {
+            if (entry.getKey() == null || entry.getKey().isEmpty() || entry.getValue() == null) continue;
+            T type = resolver.apply(entry.getKey());
+            if (type == null) continue;
+            byType.put(type, entry.getValue());
+        }
+        return byType;
+    }
+
+    /**
+     * The relation for a teamless target with no configured entry: the Animal/Monster/other
+     * defaults in precedence order, each coalesced onto {@code HOSTILE} when the config
+     * leaves it unset. Package-private so the precedence is pinned by test.
+     */
+    static Relation unteamedRelation(CombatConfig config, boolean animal, boolean monster) {
+        if (animal) return Relation.coalesce(config.getPlayerRelationToPassives(), Relation.HOSTILE);
+        if (monster) return Relation.coalesce(config.getPlayerRelationToHostiles(), Relation.HOSTILE);
+        return Relation.coalesce(config.getPlayerRelationToOther(), Relation.HOSTILE);
     }
 
     public static boolean areWorldBossAllies(Player a, Player b) {

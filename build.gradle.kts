@@ -203,7 +203,12 @@ dependencies {
     compileOnly("org.mariadb.jdbc:mariadb-java-client:3.5.9")
     compileOnly("com.zaxxer:HikariCP:7.1.0")
 
-    testImplementation("org.junit.jupiter:junit-jupiter:6.1.0")
+    // Aligned on the org BOM (neoforge-mod-template): the explicit launcher below
+    // overrides Gradle's bundled junit-platform-launcher, which otherwise mismatches
+    // the engine version and every discovery run fails before a single test executes.
+    testImplementation(platform("org.junit:junit-bom:5.10.2"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
     // Dev utility mods
     compileOnly(fg.deobf("mezz.jei:jei-$minecraftVersion-common-api:$jeiVersion"))
