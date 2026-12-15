@@ -7,6 +7,10 @@ import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.core.Holder;
+import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -33,6 +37,7 @@ public class PunchMachineEntity extends Mob implements GeoEntity {
         super(pEntityType, pLevel);
         this.setNoAi(true);
         this.setPersistenceRequired();
+        if (!pLevel.isClientSide) maintainProtection();
     }
 
     public static AttributeSupplier.Builder createAttributes() {
@@ -62,6 +67,34 @@ public class PunchMachineEntity extends Mob implements GeoEntity {
 		}
 
 		return super.hurt(source, amount);
+    }
+
+    @Override
+    protected float getDamageAfterMagicAbsorb(DamageSource source, float amount) {
+        // The meter needs the original hit before CombatEvent's final health guard.
+        // Resistance would reduce it to zero before LivingDamageEvent.Pre.
+        return amount;
+    }
+
+    @Override
+    public void tick() {
+        if (!this.level().isClientSide) maintainProtection();
+        super.tick();
+    }
+
+    private void maintainProtection() {
+        ensureProtection(MobEffects.DAMAGE_RESISTANCE);
+        ensureProtection(MobEffects.REGENERATION);
+        if (this.isAlive() && this.getHealth() < this.getMaxHealth()) this.setHealth(this.getMaxHealth());
+    }
+
+    private void ensureProtection(Holder<MobEffect> effect) {
+        MobEffectInstance current = this.getEffect(effect);
+        if (current == null || current.getAmplifier() != 254 || !current.isInfiniteDuration()
+                || current.isVisible() || current.showIcon()) {
+            this.removeEffect(effect);
+            this.addEffect(new MobEffectInstance(effect, MobEffectInstance.INFINITE_DURATION, 254, false, false, false));
+        }
     }
 
 	public void processHit(float damage, Player attacker) {

@@ -1,0 +1,12 @@
+{
+  "vertex": "dragonminez:bloom_quad",
+  "fragment": "dragonminez:bloom_sky_mask",
+  "attributes": [ "Position" ],
+  "samplers": [ { "name": "SceneDepth" } ],
+  "uniforms": [],
+  "blend": {
+    "func": "add",
+    "srcrgb": "one",
+    "dstrgb": "zero"
+  }
+}

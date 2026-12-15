@@ -138,6 +138,8 @@ Copyright © 2025 GeckoThePecko. See the [`THIRD_PARTY_LICENSES`](THIRD_PARTY_LI
 
 ### Contributors
 
+- [lueefr](https://github.com/lueefr) | *NeoForge bug fixes; original work credited in [import notes](docs/porting/lueefr-import.md)*
+
 - [Bati2ra](https://github.com/Bati2ra) | *Programmer*
 - [KyoSleep](https://github.com/KyoSleep1) | *Programmer*
 - JotaJoestar | *Modeler and Animator*
