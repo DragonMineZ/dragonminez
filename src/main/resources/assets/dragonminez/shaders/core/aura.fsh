@@ -4,8 +4,11 @@ in vec2 v_texCoord;
 out vec4 fragColor;
 
 uniform sampler2D Sampler0;
+uniform sampler2D SkyVisibility;
 uniform float speed;
 uniform float alp1;
+uniform float bloomMode;
+uniform float MaskSky;
 
 uniform vec4 color1;
 uniform vec4 color2;
@@ -38,6 +41,10 @@ vec4 adjustColor(vec4 colorTex) {
 }
 
 void main() {
+    if (MaskSky > 0.5) {
+        float visible = texelFetch(SkyVisibility, ivec2(gl_FragCoord.xy), 0).r;
+        if (visible < 0.5) discard;
+    }
     // Aislar índices de los frames
     float currentFrameIdx = floor(mod(speed, 4.0));
     float nextFrameIdx = floor(mod(speed + 1.0, 4.0));
@@ -47,14 +54,27 @@ void main() {
     vec2 nextUV = vec2((v_texCoord.x * frameWidth) + (nextFrameIdx * frameWidth), v_texCoord.y);
 
     // Mapear gradientes
-    vec4 currentFrameColor = adjustColor(texture(Sampler0, currentUV));
-    vec4 nextFrameColor = adjustColor(texture(Sampler0, nextUV));
+    vec4 currentTex = texture(Sampler0, currentUV);
+    vec4 nextTex = texture(Sampler0, nextUV);
+
+    vec4 currentFrameColor = adjustColor(currentTex);
+    vec4 nextFrameColor = adjustColor(nextTex);
 
     // Interpolación suave tipo DBKakarot
     vec4 finalColor = mix(currentFrameColor, nextFrameColor, fract(speed));
 
     if (finalColor.a < 0.01 || alp1 < 0.01) {
         discard;
+    }
+
+    // Pasada de bloom: solo escribe el brillo que la cadena de post va a desenfocar. El calor de
+    // la banda manda, asi el nucleo casi blanco brilla y los hilos exteriores casi no, de modo
+    // que el aura conserva su silueta en vez de volverse una mancha.
+    if (bloomMode > 0.5) {
+        float intensity = mix(currentTex.r, nextTex.r, fract(speed));
+        float heat = smoothstep(thresholds[1], thresholds[3], intensity);
+        fragColor = vec4(finalColor.rgb, finalColor.a * alp1 * (0.30 + 0.70 * heat));
+        return;
     }
 
     fragColor = vec4(finalColor.rgb, finalColor.a * alp1);
