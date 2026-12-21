@@ -1,9 +1,13 @@
 package com.dragonminez.common.init.entities;
 
+import com.dragonminez.server.world.structure.helper.DMZStructures;
+import com.dragonminez.server.world.structure.helper.StructureFrame;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.control.LookControl;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
 
 public class AllMastersEntity {
 
@@ -162,6 +166,11 @@ public class AllMastersEntity {
     }
 
     public static class MasterGuruEntity extends MastersEntity {
+        // East-facing yaw, towards the entrance of the unrotated structure (0=south, 90=west, 180=north, 270=east).
+        private static final float ENTRANCE_YAW = 270.0F;
+
+        private Float facingYaw;
+
         public MasterGuruEntity(EntityType<? extends PathfinderMob> pEntityType, Level pLevel) {
             super(pEntityType, pLevel);
             this.setPersistenceRequired();
@@ -176,11 +185,17 @@ public class AllMastersEntity {
         @Override
         public void tick() {
             super.tick();
-            // West-facing yaw (0=south, 90=west, 180=north, 270=east).
-            if (this.getYRot() != 90.0F) this.setYRot(90.0F);
-            if (this.getYHeadRot() != 90.0F) this.setYHeadRot(90.0F);
-            if (this.yBodyRot != 90.0F) this.yBodyRot = 90.0F;
-            if (this.yHeadRot != 90.0F) this.yHeadRot = 90.0F;
+            if (!(this.level() instanceof ServerLevel serverLevel)) return;
+            if (this.facingYaw == null) this.facingYaw = this.resolveFacingYaw(serverLevel);
+            if (this.getYRot() != this.facingYaw) this.setYRot(this.facingYaw);
+            if (this.getYHeadRot() != this.facingYaw) this.setYHeadRot(this.facingYaw);
+            if (this.yBodyRot != this.facingYaw) this.yBodyRot = this.facingYaw;
+            if (this.yHeadRot != this.facingYaw) this.yHeadRot = this.facingYaw;
+        }
+
+        private float resolveFacingYaw(ServerLevel level) {
+            StructureStart start = level.structureManager().getStructureWithPieceAt(this.blockPosition(), DMZStructures.ELDER_GURU);
+            return StructureFrame.core(start).map(frame -> frame.toWorldYaw(ENTRANCE_YAW)).orElse(this.getYRot());
         }
     }
 
