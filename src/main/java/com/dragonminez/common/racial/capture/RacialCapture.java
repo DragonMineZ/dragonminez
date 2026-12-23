@@ -3,6 +3,9 @@ package com.dragonminez.common.racial.capture;
 import com.dragonminez.common.config.ConfigManager;
 import com.dragonminez.common.config.GeneralServerConfig;
 import com.dragonminez.common.config.RaceCharacterConfig;
+import com.dragonminez.common.init.entities.CC576Entity;
+import com.dragonminez.common.init.entities.SpacePodEntity;
+import com.dragonminez.common.init.entities.vehicle.VehicleEntity;
 import com.dragonminez.common.racial.impl.MajinAbsorption;
 import com.dragonminez.common.stats.StatsCapability;
 import com.dragonminez.common.stats.StatsData;
@@ -13,6 +16,7 @@ import com.dragonminez.server.events.QuestEvents;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -30,7 +34,7 @@ public final class RacialCapture {
 		AABB searchBox = player.getBoundingBox().expandTowards(look.scale(range)).inflate(1.0);
 
 		List<Entity> entities = player.level().getEntities(player, searchBox,
-				e -> e instanceof LivingEntity && !e.isSpectator() && e.isPickable());
+				RacialCapture::isCapturable);
 
 		for (Entity entity : entities) {
 			AABB entityBox = entity.getBoundingBox().inflate(entity.getPickRadius());
@@ -39,6 +43,15 @@ public final class RacialCapture {
 			}
 		}
 		return null;
+	}
+
+	public static boolean isCapturable(Entity entity) {
+		return entity instanceof LivingEntity && !(entity instanceof VehicleEntity) && !(entity instanceof ArmorStand)
+				&& !isInsideClosedVehicle(entity) && !entity.isSpectator() && entity.isPickable();
+	}
+
+	private static boolean isInsideClosedVehicle(Entity entity) {
+		return entity.getVehicle() instanceof SpacePodEntity || entity.getVehicle() instanceof CC576Entity;
 	}
 
 	public static boolean isStrongerThan(ServerPlayer player, StatsData playerData, LivingEntity target) {
