@@ -3,6 +3,8 @@ package com.dragonminez.common.racial.capture;
 import com.dragonminez.common.config.ConfigManager;
 import com.dragonminez.common.config.GeneralServerConfig;
 import com.dragonminez.common.config.RaceCharacterConfig;
+import com.dragonminez.common.init.entities.CC576Entity;
+import com.dragonminez.common.init.entities.SpacePodEntity;
 import com.dragonminez.common.init.entities.vehicle.VehicleEntity;
 import com.dragonminez.common.racial.impl.MajinAbsorption;
 import com.dragonminez.common.stats.StatsCapability;
@@ -45,7 +47,11 @@ public final class RacialCapture {
 
 	public static boolean isCapturable(Entity entity) {
 		return entity instanceof LivingEntity && !(entity instanceof VehicleEntity) && !(entity instanceof ArmorStand)
-				&& !entity.isSpectator() && entity.isPickable();
+				&& !isInsideClosedVehicle(entity) && !entity.isSpectator() && entity.isPickable();
+	}
+
+	private static boolean isInsideClosedVehicle(Entity entity) {
+		return entity.getVehicle() instanceof SpacePodEntity || entity.getVehicle() instanceof CC576Entity;
 	}
 
 	public static boolean isStrongerThan(ServerPlayer player, StatsData playerData, LivingEntity target) {
