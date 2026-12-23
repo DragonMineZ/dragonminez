@@ -5,6 +5,7 @@ import com.dragonminez.client.render.util.ModRenderTypes;
 import com.dragonminez.common.config.ConfigManager;
 import com.dragonminez.common.config.RaceCharacterConfig;
 import com.dragonminez.common.init.MainSounds;
+import com.dragonminez.common.racial.capture.RacialCapture;
 import com.dragonminez.common.stats.StatsCapability;
 import com.dragonminez.common.stats.StatsData;
 import com.dragonminez.common.stats.StatsProvider;
@@ -143,7 +144,7 @@ public final class MajinAbsorptionTracker {
 		AABB searchBox = player.getBoundingBox().expandTowards(look.scale(ABSORB_RANGE)).inflate(1.0);
 
 		List<Entity> entities = player.level().getEntities(player, searchBox,
-				e -> e instanceof LivingEntity && !e.isSpectator() && e.isPickable());
+				RacialCapture::isCapturable);
 
 		for (Entity entity : entities) {
 			AABB box = entity.getBoundingBox().inflate(entity.getPickRadius());
