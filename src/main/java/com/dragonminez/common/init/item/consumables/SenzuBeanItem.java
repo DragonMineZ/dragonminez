@@ -1,5 +1,12 @@
 package com.dragonminez.common.init.item.consumables;
 
+import com.dragonminez.common.init.MainSounds;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -43,5 +50,16 @@ public class SenzuBeanItem extends FoodItem {
 
 	public static List<SenzuBeanItem> all() {
 		return Collections.unmodifiableList(ALL);
+	}
+
+	@Override
+	public SoundEvent getEatingSound() {
+		return SoundEvents.EMPTY;
+	}
+
+	@Override
+	public ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity entity) {
+		level.playSound(null, entity, MainSounds.SENZU_BEAN.get(), entity.getSoundSource(), 1.0F, 1.0F);
+		return super.finishUsingItem(stack, level, entity);
 	}
 }
