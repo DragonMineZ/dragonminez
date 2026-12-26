@@ -160,7 +160,7 @@ jobs:
           dependencies: ${{ vars.MODRINTH_DEPENDENCIES_JSON || '[]' }}
 
       - name: Publish to CurseForge
-        uses: itsmeow/curseforge-upload@v3.1.2
+        uses: itsmeow/curseforge-upload@v3.2.3
         with:
           token: ${{ secrets.CURSEFORGE_TOKEN }}
           project_id: ${{ vars.CURSEFORGE_PROJECT_ID }}
